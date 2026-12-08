@@ -379,7 +379,30 @@
 
         
         <h3> Updated Camera Processing </h3>
-          <p> talk abt new things, makes sure to embed photo for results </p>
+        <img src="media/updated_mask.png" alt="Comparison between the live feed and the mask feed of a ball in a cleared area.">
+          <p> To reduce processing time and keep detection focused on the ball's path, we framed ball tracking 
+            around a region of interest instead of scanning the entire camera frame every tick. Because the ball
+            moves from frame to frame, centering the search box on its last known spot would cause lag with fast throws. 
+            Instead of chasing where the ball was, we added the pixel shift from the last two detections to project the
+            search center ahead, giving the box a head start along the ball's path. We then adjust how wide and tall the
+            search box is around that predicted center using a half-size value that grows with the pixel speed. When the 
+            ball moves faster from frame to frame, small prediction errors from acceleration, gravity, or camera timing 
+            become larger in pixels, so expanding the window gives extra wiggle room so fast throws do not get clipped.  </p>
+          <p>
+            Once that predicted box is clamped to the edges of the image, we only run color masking, contour filtering, 
+            and circle fitting within that cropped slice. Running the detection steps only on this slice saves compute on 
+            every tick and keeps us from picking up noisy blobs elsewhere in the frame.
+          </p>
+          <p>
+            When the ball is detected within the cropped slice, its coordinates are relative to that smaller slice rather 
+            than the whole camera view. Therefore the detected center is shifted back into full-frame pixel coordinates by 
+            adding the slices' top-left corner offset.
+          </p>
+          <p>
+            Because a single frame step is just a rough guess, a sharp bounce or sudden direction change can still push the 
+            ball outside the search box. When this happens or there is no prior detection, we resort back to searching the 
+            full frame so we don’t lose track of the ball.
+          </p>
         
 
     <h2> Trial and Error </h2>
