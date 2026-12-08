@@ -4,6 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Ping Pong Player - Project Updates</title>
+  <!-- KaTeX: renders the \( ... \) math in the text -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"
+    onload="renderMathInElement(document.body)"></script>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -247,7 +252,178 @@
   </div>
 
   <div id="milestone-2" class="tab-content">
-    <p> Coming soon. </p>
+    <h2> Progress </h2>
+        <p> At this point, we have reached a recognizable stage of mid-air “blocking” with the HiWonder robot
+          arm and a thrown ping-pong ball. Likely, we will modify our setup to achieve greater success rates
+          across blocking incoming throws before moving onto any other stretch-goals for the completion of our
+          project. Below, in figure 1, is footage of a few throws and attempted blocks for varying throw types. </p>
+        <video controls autoplay loop muted playsinline preload="metadata">
+            <source src="media/pipeline_throws.mp4" type="video/mp4">
+        </video>
+        <p><em> Figure 1: An edited series of throws under a single run of the program with some successful
+          "blocks" and other failures, either in lack of accuracy or slowness in reaching the point. </em></p>
+
+    <h2> Project Development History </h2>
+        <p> Building from our previous iteration of a semi-successful rolling block and that most of our
+          stretch-goals require 3-D tracking regardless, we decided it would be best to move forward with the
+          mid-air blocking. This lends itself to three main modifications, which we distributed amongst our team
+          members accordingly. The fundamental difference for mid-air blocking is that we now require tracking
+          along another dimension, i.e. requiring three dimensional awareness of the ball. To account for this,
+          we changed our setup to add another camera. These two cameras were placed such that each camera would
+          sit normal to two distinct planes, leading to a cleaner integration where each camera was responsible
+          for a particular axis for our tracking. Following this, the other difference is that the tracking and
+          trajectory fit must be applied across two different perspectives, given the camera setup. From this,
+          the side camera can fit the two-dimensional x-z plane and the top camera can fit the two-dimensional
+          x-y plane. The other difference is modifying the ball tracking to be more computationally intelligent
+          given the faster speeds of a mid-air thrown ball. Taken together, Enzo worked on integrating the two
+          cameras such that they produced coherent 3-D results, Irene worked on modifying the trajectory fitting
+          across the two frames, and Vanessa worked on implementing a region-of-interest approach to ball
+          tracking. Further details for each section are shared below. </p>
+
+        <h3> Multi-Camera Integration </h3>
+        <p> For this setup, we have continued to use DroidCam with a team member’s iPhone as the aerial view
+          camera and have realized we can reduce the latency of this camera via disabling Wi-Fi on the phone,
+          using a USB connection between laptop and phone, and enabling hotspot on the phone itself. This allows
+          the two devices to communicate at around 70 ms of delay compared to the previous 120ms, which is
+          critical to the development of our project. Originally, our testing between looking at the two cameras
+          pointed at the same clock on an external screen led us to believe that the cameras had minimal delay
+          between the two, though upon running the cohesive script and everything together with a clock still
+          shown across both cameras we realized there was 70 ms of additional delay for the top camera. It is
+          still unclear to us why this was only present during runtime, but one hypothesis could be the strain
+          that the processing was having on the laptop, as certain operations were not optimized and likely
+          using many resources on the laptop. We also did not account for having other things open that would
+          share the laptop’s resources during runtime, which could have led to increased consumption. Beyond
+          this, the introduction of another camera meant that we had to construct a way to show four AprilTag
+          markers again, though this time they would be parallel to the wall as opposed to the floor. Figure 2
+          below showcases the setup for both cameras. </p>
+        <img src="media/setup_m2.jpg" alt="The multi-camera setup: RealSense on a box, iPhone on a platform above the AprilTag wall and floor">
+        <p><em> Figure 2: The multi-camera setup. The side camera, the RealSense, is observing the cardboard wall,
+          held vertically via a chair, and is placed high enough via a cardboard box such that it has a full
+          field of view. Similarly, the iPhone is placed on top of a wooden slab with a metal rod acting as a
+          counterweight to prevent the phone from falling so that it can have a full field of view for our area.
+          This was modified from prior setups as we introduced the additional blue roll for the iPhone platform
+          to stand upon since the previous FOV was too narrow for the additional speed, where we matched this by
+          pulling the side camera further away from the robot for additional FOV gains. </em></p>
+        <p> Regarding the introduction of the RealSense, we were able to get it to by removing a previous
+          hardware bottleneck. We assumed the cable we were using was USB 3.0 compatible, though we never checked
+          and moved onto other cables assuming the same. Though, upon printing the communication speed of the
+          port, we saw it was on the old USB 2.0 at 480 Mbps instead of 5000 Mbps. We then borrowed a USB 3.0
+          compatible cable from Zaraius, a previous CompRobo student, and then had everything operating
+          smoothly. </p>
+        <p> Though, this would only represent the camera’s positions relative to the AprilTag sheet that we used
+          to calibrate them, so we manually measured the transform between the AprilTag “wall” and the AprilTag
+          “floor”. This allowed us to now represent everything in the “table” frame, which assumes an origin at
+          the bottom left of AprilTag as mentioned in Milestone 1. Still, the previous math done in Milestone 1
+          was to find a homography, which works under a 2-D projection. This is fundamentally incompatible with
+          our new project requirements which require precise 3-D tracking. Consequently, we slightly modified
+          our calibration to use the standard 3-D pinhole camera pipeline, where we calibrated the camera
+          intrinsics with a checkerboard and used solvePnP on the AprilTags to find our camera in 3-D space.
+          Also, one small change to be consistent across descriptions was to describe everything from the center
+          of our bottom-left AprilTag, which aligns with OpenCV origin conventions. </p>
+        <p> Despite this, further math is required to triangulate the 3-D point in space from two camera pixel
+          values. Each pixel essentially represents a ray that was cast out from the camera as a measure of light
+          - if we take our round ball and place it vertically high in the air near the edges of our camera, the
+          true center of the ball does not align with the averaged center of the pixels from the image
+          themselves. This can be observed via visualizing a cube to the far-right and up high in the camera’s
+          FOV. The true center is likely to be slightly to the left of the averaged value as it cannot discern
+          what is the “side” of the cube from purely the top, leading to it averaging something that should not
+          be included. More strictly, there is no actual depth that could ever be computed from a singular
+          camera - all pixels are on the same plane. Consequently, we employed triangulation, which uses the
+          pixel-ray math from before to instead treat that casted ray from the camera as a ray in 3-D space and
+          determine the intersection between those rays as a means to accurately determine what is being
+          observed between the two cameras. This is done via first undistorting the camera’s ball center in
+          pixels via the intrinsic calibration’s distortion coefficients, rotating those normalized rays into
+          the table frame, and computing the midpoint of the shortest line segment that connects the two rays
+          (this is so that rays that never intersect still produce a result). </p>
+        <p> We placed the ball on a known-height pedestal and moved it around to ensure that these spatial
+          calculations were accurate. This revealed they were functioning accurately at a myriad of points, but
+          introduced large errors across quick ball movement. Footage is shown below in Figure 3: </p>
+        <video controls autoplay loop muted playsinline preload="metadata">
+            <source src="media/height_test_2x.mp4" type="video/mp4">
+        </video>
+        <p><em> Figure 3: A sped-up video of testing footage to extract the position of the ball and note the
+          error between the two rays, revealing greater error during periods of movement. </em></p>
+        <p> This led us to debug the accuracy a bunch, only to no avail, until we eventually realized that using
+          mismatched rays would lead to far worse predictions of where the ball is. </p>
+        <p> Fundamentally, the triangulation assumes that the rays were cast at the same time. Given the testing
+          that revealed our cameras in fact had unique delays and the fact the accuracy was worse in
+          timing-centered actions like movement, we could not rely on pure triangulation as that would not lead
+          to accurate intersections. Consequently, considering the fact that each camera is much more accurate
+          at extracting information from its respective plane, we actually only use triangulation as an initial
+          seed for the ball’s position, and instead use the later fits in tandem. That is, since we can extract
+          the ball’s height primarily from the side camera, we can use this height function, \(h(t)\), to then find
+          an intersection with our ray, with the same being true in reverse, where we use the top camera’s
+          fitted sideways position, \(y(t)\), as the object to intersect with. Then, this should give us independent
+          information that does not rely on the two cameras actually being synced. Though, this comes with the
+          caveat that we know the delay that comes with the cameras themselves. If we assume the most recent
+          timestamp of a camera that is delayed is in real-time, then our curve for \(h(t)\) will return incorrect
+          values for a given \(t\), so we can apply a universal shift from the delay onto our functions to translate
+          them correctly in time. This is described more in the trajectory fitting section. </p>
+
+        <h3> Updated Trajectory Fitting </h3>
+        <p> To decouple the cameras from one another, we fit each axis independently with a delay adjusted
+          timestamp. For our current model, we tracked the z-axis, assuming that only gravity impacts its motion
+          and that air resistance is negligible. The same equation for the ball's position was used:
+          \(p(t) = p_0 + v t + \tfrac{1}{2} a t^2\), with \(a = -9.81\ \text{m/s}^2\). Z velocity is also still found using the least squares fit.
+          Along the x-axis, we initially fit a constant velocity line and then switch to quadratic deceleration
+          when there are enough samples to account for the air drag on the tiny, lightweight ball. When the
+          ball's velocity along the z axis is negative and position along z is below a certain margin from the
+          table/surface or above where the falling fit predicted (meaning the ball has started its upward
+          trajectory), it is deemed to have bounced. This resets the x and z point history, and the fit is
+          rebuilt from post-bounce detections. Through testing, we've confirmed that interception at line
+          crossing works. However, the robot does not react fast enough to intercept the ball at its apex and
+          only reaches it on its fall. This may be due to the fit becoming available too late, due to sample
+          processing, camera latency, and arm move time. To actually hit the apex, we may need to predict the
+          ball's arc post-bounce using the impact z velocity from the pre-bounce fit and time for contact with
+          the table. </p>
+
+        
+        <h3> Updated Camera Processing </h3>
+          <p> talk abt new things, makes sure to embed photo for results </p>
+        
+
+    <h2> Trial and Error </h2>
+        <p> To test these processes together, we used the basic camera masking and pixel averaging as this would
+          be necessary to determine a baseline level of functionality across the script integration. A few
+          non-safe practices led to problems during runs. For instance, some of the trajectory extraction
+          determined an intersection with the x-plane at an unfeasible z-value, which then got clamped to our
+          “safe range”; however, a safe range is only really safe when it applies to a regular throw, so throws
+          that should be discarded, i.e. going into the ground, should not trigger an intersection at all. This
+          indicates a misplacement of the safety trigger after the intersection and into the kinematic planning,
+          when it should before. This led to us discarding nonsensical intersections instead of just clamping
+          them to safe ranges. </p>
+        <p> Though, the largest and most frustrating issue we experienced was forgetting a few trivial checks -
+          our RealSense and iPhone use different resolutions, so each file allowed custom resolution inputs. One
+          issue this led to was inconsistent settings for the RealSense, which didn’t reveal itself to us until
+          many hours of debugging. In fact, this was an issue that stumped both human debugging and LLM debugging
+          until we witnessed a mismatch in the drawn robot kinematic point and the actual robot kinematic point
+          (though the code for drawing these was developed by an LLM). </p>
+
+    <h2> Limitations </h2>
+        <p> In our previous milestone, we were asked the best ways to reduce latency. We believed that the best
+          thing to do would be making our vision processing more efficient, but despite all our efforts, there
+          may be no way to fix the speed aspect of our project - the computational overhead of the other
+          algorithms are still relatively low, and the ball is quite fast. Furthermore, this also led us to
+          decide on not using ROS at all, so we will likely remove the old deprecated boilerplate ROS files from
+          the repo, since it will not provide benefit to the project. Some advice was related to the air-hockey
+          robots that existed, and most of that design is related to the actual mechanical movement of the puck
+          - the puck is quite small and lightweight and most construction is to move it quickly. Consequently,
+          this has inspired our next steps that were stated prior, where we aim to start redefining our
+          environment before letting it define our work. </p>
+
+    <h2> Goals for Demo Day </h2>
+        <p> Realistically, most of the work to be done is related to fine-tuning the results and modifying the
+          environment. Hopefully we can more rigidly set up a testing environment that allows for easier
+          interaction beyond someone crouching down and throwing a ball. We will also need to think more about
+          how to use the throws as a metric for success and normalize what throws look like, although it may
+          still be fine to just go off of human intuition for tests across throws (it will likely be hard to
+          standardize the tosses with our equipment and skills…) We will also keep an open-mind on what things
+          will make the speed less of an issue beyond just more information / time, such as potentially
+          rewriting trajectory bounce calculation to predict multiple series of bounces - though this will
+          require much more physics modeling. Additionally, although it seems backwards, implementing a
+          simulator at this stage might actually be beneficial, depending on the time that it takes to get it
+          working with simulated cameras and such (since it will allow for easier control of the earlier states
+          issues, such as throws and speed concerns). </p>
   </div>
 
 
