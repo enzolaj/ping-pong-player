@@ -12,7 +12,7 @@ SIDE_HSV = (58, 70, 90, 82, 255, 255)
 
 def color_mask(frame, hsv_range):
     '''
-    white where the pixel's color is inside hsv_range, black elsewhere (uint8 mask)."""
+    white where the pixel's color is inside hsv_range, black elsewhere."""
     '''
     h_min, s_min, v_min, h_max, s_max, v_max = hsv_range
     # create arrays
@@ -23,17 +23,17 @@ def color_mask(frame, hsv_range):
     mask = cv2.inRange(hsv, lower, upper)
     return mask
 
-def scaled_half_box(radius_px, du, dv, radius_mult=2.5, speed_mult=1.5, min_half=80, max_half=300):
+def scaled_half_box(du, dv, speed_multiplier =1.5, min_half=80, max_half=300):
     '''
     compute half-width/half-height (hb) in pixels from ball radius and frame to frame speed
     '''
     # displacement between detections
     speed = math.hypot(du, dv)
     # make search box larger during faster movement
-    size = radius_mult * max(radius_px, 1.0) + speed_mult * speed
+    size = speed_multiplier * speed
     return int(max(min_half, min(max_half, round(size)))) # has clamp
 
-def center_search(frame, hsv_range, min_area = 40, max_area = 20000, exclude = None, prev_detection = None, half_box = 120, velocity = (0.0, 0.0)):
+def center_search(frame, hsv_range, min_area = 40, max_area = 20000, exclude = None, prev_detection = None, velocity = (0.0, 0.0)):
     '''
     find the largest roundish blob in the ball's color range: (u, v, radius_px)
     check if ball is within box, if box fails, check the full frame
@@ -46,13 +46,13 @@ def center_search(frame, hsv_range, min_area = 40, max_area = 20000, exclude = N
     h, w = frame.shape[:2]
     if prev_detection is not None:
         
-        u_prev, v_prev, prev_radius = prev_detection
+        u_prev, v_prev, _= prev_detection # have to keep the third element (rad_px used to draw circle)
         du, dv = velocity
 
         # project one frame ahead
         pred_u = u_prev + du
         pred_v = v_prev + dv
-        hb = scaled_half_box(prev_radius, du, dv)
+        hb = scaled_half_box(du, dv)
         
         # clamp to bounds
         x0 = max(0, int(pred_u - hb))
@@ -87,7 +87,7 @@ def detect_ball(region_frame, region_exclude, hsv_range, min_area, max_area):
     if not contours:
         return None
 
-    best_cnt = None
+    best_cont = None
     best_area = -1.0
 
     # pick the largest contour of the bounded
@@ -95,13 +95,13 @@ def detect_ball(region_frame, region_exclude, hsv_range, min_area, max_area):
         area = cv2.contourArea(cnt)
         if min_area <= area <= max_area and area > best_area:
             best_area = area
-            best_cnt = cnt
+            best_cont = cnt
 
-    if best_cnt is None:
+    if best_cont is None:
         return None
 
     # fit a circle around the largest contour
-    (cx, cy), radius = cv2.minEnclosingCircle(best_cnt)
+    (cx, cy), radius = cv2.minEnclosingCircle(best_cont)
     return (float(cx), float(cy), float(radius))
 
 def main():
@@ -165,7 +165,7 @@ def main():
         cv2.imshow("og video", small_frame)
         cv2.imshow("masked video", small_mask)
 
-        # escape from window
+        # press esc to escape from window :P
         key = cv2.waitKey(1) & 0xFF
         if key == 27:
             break
