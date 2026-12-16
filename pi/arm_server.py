@@ -26,6 +26,8 @@ def main():
         # Initialize components
         robot = HiwonderRobot()
         model = FiveDOF()
+        # use new joint limits
+        model.joint_limits = [list(np.radians(limits)) for limits in robot.joint_limits[:5]]
         
         control_hz = 20
         dt = 1 / control_hz
@@ -44,7 +46,6 @@ def main():
         print(f"Initial target joints (rad): {target_joints_rad}")
 
         initial_ee, _ = model.calc_forward_kinematics(target_joints_rad[:5])
-        prev_pos = np.array([initial_ee.x, initial_ee.y, initial_ee.z])
         print(f"Start end-effector position (reachable test target): "
               f"{initial_ee.x:.3f} {initial_ee.y:.3f} {initial_ee.z:.3f}")
 
@@ -76,9 +77,11 @@ def main():
             
             print(f"Moving to target: {target_pos}")
             
-            # Get current joints for IK initial guess
+            # Get current joints for IK initial guess (mid-move if the last move isn't done)
             curr_joints_deg = robot.get_joint_values()
             curr_joints_rad = [np.deg2rad(j) for j in curr_joints_deg]
+            curr_ee, _ = model.calc_forward_kinematics(curr_joints_rad[:5])
+            curr_pos = np.array([curr_ee.x, curr_ee.y, curr_ee.z])
             
             ee = ut.EndEffector()
             ee.x, ee.y, ee.z = target_pos[0], target_pos[1], target_pos[2]
@@ -99,8 +102,8 @@ def main():
             
             # Move to the target position
             # Duration determines time, but not speed, so we can use an estimated optimal speed for duration
-            optimal_speed = .6 #m/s; measured: servos reach 95% in ~the commanded time down to 0.13 s (9 cm at 0.7 m/s)
-            distance = np.linalg.norm(np.array(target_pos) - np.array(prev_pos))
+            optimal_speed = .8 #m/s; measured: servos reach 95% in ~the commanded time down to 0.13 s (9 cm at 0.7 m/s)
+            distance = np.linalg.norm(np.array(target_pos) - curr_pos)
             move_duration = distance / optimal_speed
             # tiny moves would otherwise get ~0 s = "as fast as possible"; measured servos keep up to ~0.13 s
             move_duration = max(move_duration, 0.1)
@@ -112,10 +115,6 @@ def main():
             sock.sendto(struct.pack('<3f', t_ik - t_recv, t_sent - t_recv, move_duration), target_addr)
             print(f"Move duration: {move_duration:.2f} s | IK {1000 * (t_ik - t_recv):.1f} ms | "
                   f"Pi total {1000 * (t_sent - t_recv):.1f} ms")
-            # Wait for the movement to complete plus a small buffer
-            time.sleep(move_duration + (move_duration**2) * .5)
-            prev_pos = target_pos
-
 
     except KeyboardInterrupt:
         print("\n[INFO] Keyboard Interrupt detected. Initiating shutdown...")
