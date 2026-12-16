@@ -10,6 +10,7 @@ import math
 import numpy as np
 
 GRAVITY = 9.81  # m/s^2
+DRAG_PER_M = 0.15  # drag decel per (m/s)^2, from 0.5 rho Cd A / m for ball
 AXES = ('x', 'y', 'z')
 
 
@@ -132,7 +133,6 @@ class FlightFitter:
 
     window_s          only samples from the last window_s seconds get fit
     min_points        samples an axis needs before it's fit
-    accel_min_points  samples x needs before fitting horizontal drag deceleration (ax)
     max_gap           s between two samples from the same camera that counts as a new throw.
                       Per camera, because one camera can run behind the other
     outlier_dist      m from prediction before a sample looks sus
@@ -142,12 +142,11 @@ class FlightFitter:
     bounce_margin     extra height tolerance above table_z + ball_radius to trigger a bounce reset
     """
 
-    def __init__(self, window_s=0.5, min_points=4, accel_min_points=8,
+    def __init__(self, window_s=0.5, min_points=4,
                  max_gap=0.08, outlier_dist=0.04, max_outliers=3,
                  table_z=0.020, ball_radius=0.020, bounce_margin=0.020):
         self.window_s = window_s
         self.min_points = min_points
-        self.accel_min_points = accel_min_points
         self.max_gap = max_gap
         self.outlier_dist = outlier_dist
         self.max_outliers = max_outliers
@@ -283,11 +282,11 @@ class FlightFitter:
             if axis == 'z':
                 accel = -GRAVITY
                 position, velocity, sum_sq_error = fit_axis_known_accel(times_from_newest, positions, accel)
-            elif axis == 'x' and n >= self.accel_min_points:
-                position, velocity, accel, sum_sq_error = fit_axis(times_from_newest, positions, use_accel=True)
-                # drag can only oppose motion toward -x (ax >= 0); if noise gives ax < 0, refit linear
-                if velocity < 0.0 and accel < 0.0:
-                    position, velocity, accel, sum_sq_error = fit_axis(times_from_newest, positions, use_accel=False)
+            elif axis == 'x':
+                # drag from a first straight-line speed, then fit with that decel fixed (like gravity on z)
+                _, line_velocity, _, _ = fit_axis(times_from_newest, positions, use_accel=False)
+                accel = -DRAG_PER_M * line_velocity * abs(line_velocity)
+                position, velocity, sum_sq_error = fit_axis_known_accel(times_from_newest, positions, accel)
             else:
                 position, velocity, accel, sum_sq_error = fit_axis(times_from_newest, positions, use_accel=False)
             result.update({f'{axis}_t0': t0, f'{axis}0': position, f'v{axis}': velocity,
