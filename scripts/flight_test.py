@@ -15,39 +15,38 @@ from pingpong.trajectory_fit import FlightFitter, axis_value_at, predict_plane_c
 import camera_setup_3d as setup3d
 import table_calib as tc
 
+# interpolation variables
 PAIR_GAP_S = 0.05
 NEAREST_GAP_S = 0.035
 DETECTION_HISTORY_S = 0.5
 
+# pi command variables
 RESEND_DIST = 0.01
 RESEND_GAP = 0.08
 BALL_GONE_S = 1.5
+YMAX = 0.25
+ZMIN = tc.Z_BLOCK
+
+HSV_RANGES = {'top': ball_extract.TOP_HSV, 'side': ball_extract.SIDE_HSV}
 
 
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument('--top-cam', required=True, help='camera index or stream url')
-    p.add_argument('--side-cam', required=True, help='camera index or stream url (RealSense color = 8)')
-    p.add_argument('--top-size', nargs=2, type=int, default=list(setup3d.load_intrinsics('top')[2]), metavar=('W', 'H'))
-    p.add_argument('--side-size', nargs=2, type=int, default=list(setup3d.load_intrinsics('side')[2]), metavar=('W', 'H'))
-    p.add_argument('--top-fps', type=int, default=None)
+    p.add_argument('--top-cam', required=True)
+    p.add_argument('--side-cam', required=True)
     p.add_argument('--side-fps', type=int, default=None)
-    p.add_argument('--top-delay', type=float, default=0.0, help='top camera fixed delay (s)')
-    p.add_argument('--side-delay', type=float, default=0.0, help='side camera fixed delay (s)')
-    p.add_argument('--pi', default='192.168.16.64')
-    p.add_argument('--fwd', type=float, default=0.18, help='block plane distance in front of base axis (m)')
-    p.add_argument('--ymax', type=float, default=0.15, help='max sideways reach (m)')
-    p.add_argument('--zmin', type=float, default=tc.Z_BLOCK, help='lowest gripper height, model z')
-    p.add_argument('--zmax', type=float, default=0.25, help='highest gripper height, model z')
-    p.add_argument('--top-hsv', nargs=6, type=int, default=ball_extract.TOP_HSV)
-    p.add_argument('--side-hsv', nargs=6, type=int, default=ball_extract.SIDE_HSV)
+    p.add_argument('--top-delay', type=float, default=0.0) # subtracted from timestamp
+    p.add_argument('--pi', default='192.168.16.210')
+    p.add_argument('--fwd', type=float, default=0.18) # forward distance of the plane
+    p.add_argument('--zmax', type=float, default=0.3)
     return p.parse_args()
 
 
 def load_camera_model(name):
-    return SimpleNamespace(**setup3d.load_camera(name))
+    return SimpleNamespace(**setup3d.load_camera(name)) # simplenamespce unpacks dictionary keys into obj attributes
 
 
+# flip model x so +x points toward throw
 def table_to_fitter(table_point):
     model_x, model_y, model_z = setup3d.table_to_model_3d(*table_point)
     return -model_x, model_y, model_z
@@ -56,7 +55,7 @@ def table_to_fitter(table_point):
 def fitter_to_table(fitter_point):
     fitter_x, fitter_y, fitter_z = fitter_point
     table_x, table_y = tc.model_to_table(-fitter_x, fitter_y)
-    return table_x, table_y, fitter_z - setup3d.TABLE_Z_IN_MODEL
+    return table_x, table_y, fitter_z - setup3d.TABLE_Z_IN_MODEL # account for origin shift (robot != floor)
 
 
 def process_overhead_frame(frame, t, top_camera, fitter, hsv, side_camera, side_detection):
@@ -76,7 +75,7 @@ def process_overhead_frame(frame, t, top_camera, fitter, hsv, side_camera, side_
 
     table_point = two_view.overhead_position(top_camera, u, v, table_height)
     x, y, z = table_to_fitter(table_point)
-    event = fitter.add_overhead(t, y)  # only side camera x is fit
+    event = fitter.add_overhead(t, y)  # only side cam fits x
 
     row = {'u_px': round(u, 1), 'v_px': round(v, 1), 'x': round(x, 4), 'y': round(y, 4), 'z': round(z, 4),
            'used_fit_for_correction': height_source, 'event': event}
@@ -93,7 +92,7 @@ def process_side_frame(frame, t, side_camera, fitter, hsv, top_camera, top_detec
     if fitted_sideways is not None:
         fitted_x = axis_value_at(fitter.last_fit, 'x', t)
         if fitted_x is None:
-            # solve once with zero x to estimate depth before x is fit
+            # estimate rough depth at x=0 (robot/table rotation couples x & y)
             rough_point = two_view.side_position(side_camera, u, v, fitter_to_table((0.0, fitted_sideways, 0.0))[0],
                                                  (1.0, 0.0, 0.0))
             fitted_x = table_to_fitter(rough_point)[0]
@@ -114,6 +113,7 @@ def process_side_frame(frame, t, side_camera, fitter, hsv, top_camera, top_detec
 
 
 def detection_at(recent_detections, t):
+    # cams arent genlocked; interp other cam to t or fall back to nearest
     for (t_before, u_before, v_before), (t_after, u_after, v_after) in zip(recent_detections, recent_detections[1:]):
         if t_before <= t <= t_after and t_after - t_before <= PAIR_GAP_S:
             fraction = (t - t_before) / (t_after - t_before) if t_after > t_before else 0.0
@@ -139,10 +139,10 @@ def target_from_fit(fitter, args):
     if t_cross is None or y_hit is None:
         return None
     if z_hit is not None and z_hit < fitter.table_z:
-        return None  # wait for post-bounce fit
-    y_cmd = min(max(y_hit, -args.ymax), args.ymax)
-    z_cmd = args.zmin if z_hit is None else min(max(z_hit, args.zmin), args.zmax)
-    return (-args.fwd, y_cmd, z_cmd), t_cross, y_hit, z_hit
+        return None  # skip pre-bounce fits crossing below table
+    y_cmd = min(max(y_hit, -YMAX), YMAX)
+    z_cmd = ZMIN if z_hit is None else min(max(z_hit, ZMIN), args.zmax)
+    return (-args.fwd, y_cmd, z_cmd), t_cross, y_hit, z_hit  # flip x back to model frame
 
 
 class Arm:
@@ -162,17 +162,17 @@ class Arm:
 
 def main():
     args = parse_args()
+    sizes = {name: tuple(setup3d.load_intrinsics(name)[2]) for name in ('top', 'side')}
     cameras = {
-        'top': setup3d.TimedCamera(args.top_cam, args.top_size, args.top_fps, args.top_delay),
-        'side': setup3d.TimedCamera(args.side_cam, args.side_size, args.side_fps, args.side_delay),
+        'top': setup3d.TimedCamera(args.top_cam, sizes['top'], None, args.top_delay),
+        'side': setup3d.TimedCamera(args.side_cam, sizes['side'], args.side_fps, 0.0),
     }
     models = {name: load_camera_model(name) for name in cameras}
-    hsv_ranges = {'top': tuple(args.top_hsv), 'side': tuple(args.side_hsv)}
     process_frame = {'top': process_overhead_frame, 'side': process_side_frame}
     other_camera = {'top': 'side', 'side': 'top'}
 
     fitter = FlightFitter(window_s=0.5, min_points=4, max_gap=0.08, outlier_dist=0.04, max_outliers=3)
-    ready = (-args.fwd, 0.0, args.zmin)
+    ready = (-args.fwd, 0.0, 0.05)
     arm = Arm(tc.PiLink(args.pi), ready)
 
     stats = {name: FrameStats() for name in cameras}
@@ -184,12 +184,11 @@ def main():
     for name, cam in cameras.items():
         latest_frames[name], latest_frame_times[name], last_frame_numbers[name] = cam.read()
         size = (latest_frames[name].shape[1], latest_frames[name].shape[0])
-        calibrated_size = tuple(setup3d.load_intrinsics(name)[2])
-        print(f'{name}: {size[0]}x{size[1]} (calibrated at {calibrated_size[0]}x{calibrated_size[1]})')
-        if size != calibrated_size:
+        print(f'{name}: {size[0]}x{size[1]} (calibrated at {sizes[name][0]}x{sizes[name][1]})')
+        # guard K: wrong res silently breaks 3d
+        if size != sizes[name]:
             sys.exit(f'{name} camera gives {size[0]}x{size[1]} but was calibrated at '
-                     f'{calibrated_size[0]}x{calibrated_size[1]}: every 3D point would be wrong. '
-                     f'Pass --{name}-size {calibrated_size[0]} {calibrated_size[1]} (or recalibrate).')
+                     f'{sizes[name][0]}x{sizes[name][1]}: every 3D point would be wrong. Recalibrate.')
 
     log, log_path = open_log()
     print(f'ready pose sent: model {ready}; logging to {os.path.normpath(log_path)}')
@@ -216,13 +215,13 @@ def main():
 
                 other = other_camera[name]
                 sample_row, latest_balls[name] = process_frame[name](
-                    frame, t, models[name], fitter, hsv_ranges[name], models[other],
+                    frame, t, models[name], fitter, HSV_RANGES[name], models[other],
                     detection_at(recent_detections[other], t))
                 row.update(sample_row)
                 if latest_balls[name] is not None:
                     history = recent_detections[name]
                     history.append((t, latest_balls[name][0], latest_balls[name][1]))
-                    history.sort()
+                    history.sort()  # keep chronological despite variable cam lag
                     recent_detections[name] = [d for d in history if history[-1][0] - d[0] <= DETECTION_HISTORY_S]
                     last_seen = now
                     x_now, y_now, z_now = predicted_xyz(fitter.last_fit, t)
@@ -270,8 +269,7 @@ def main():
         cv2.destroyAllWindows()
     print(f'logged to {os.path.normpath(log_path)}')
 
-
-# generated by an llm
+# all the stuff below here is made by an LLM since it was mainly logging and drawing / debugging
 
 LOG_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'flight_runs')
 LOG_FIELDS = ['t', 'camera', 'frame_number', 'skipped', 'lag_ms', 'u_px', 'v_px', 'x', 'y', 'z', 'used_fit_for_correction',
@@ -330,10 +328,8 @@ def project_fitter_points(camera, fitter_points):
 
 
 def draw_prediction(view, camera, frame_time, fitter, arm_target, args):
-    labels = []
-
-    corners = [(args.fwd, -args.ymax, args.zmin), (args.fwd, args.ymax, args.zmin),
-               (args.fwd, args.ymax, args.zmax), (args.fwd, -args.ymax, args.zmax)]
+    # reach box on the block plane
+    corners = [(args.fwd, -YMAX, ZMIN), (args.fwd, YMAX, ZMIN), (args.fwd, YMAX, args.zmax), (args.fwd, -YMAX, args.zmax)]
     plane_pixels = project_fitter_points(camera, corners)
     if len(plane_pixels) == 4:
         cv2.polylines(view, [np.array(plane_pixels, np.int32)], True, PLANE_COLOR, 1)
@@ -344,12 +340,12 @@ def draw_prediction(view, camera, frame_time, fitter, arm_target, args):
 
     fit = fitter.last_fit
     if fit is None or not all(f'{axis}0' in fit for axis in 'xyz'):
-        return labels
+        return
+    # fitted path from the oldest sample to the plane, where the ball is now, and the crossing
     t_start = min(samples[0][0] for samples in fitter.samples.values() if samples)
     t_cross, y_hit, z_hit = predict_plane_crossing(fit, args.fwd)
     t_end = t_cross if t_cross is not None else fit['x_t0'] + 0.3
-    times = np.linspace(t_start, t_end, PATH_POINTS)
-    path_pixels = project_fitter_points(camera, [predicted_xyz(fit, t) for t in times])
+    path_pixels = project_fitter_points(camera, [predicted_xyz(fit, t) for t in np.linspace(t_start, t_end, PATH_POINTS)])
     if len(path_pixels) > 1:
         cv2.polylines(view, [np.array(path_pixels, np.int32)], False, PATH_COLOR, 2)
 
@@ -361,32 +357,22 @@ def draw_prediction(view, camera, frame_time, fitter, arm_target, args):
         crossing_pixels = project_fitter_points(camera, [(args.fwd, y_hit, z_hit)])
         if crossing_pixels:
             cv2.circle(view, crossing_pixels[0], 7, CROSSING_COLOR, -1)
-            labels.append((f'hit y {y_hit:+.2f} z {z_hit:.2f}', crossing_pixels[0]))
-    return labels
 
 
 def draw_views(latest_frames, latest_frame_times, latest_balls, stats, arm_target, fitter, models, args):
     views = []
     for name, frame in latest_frames.items():
         view = frame.copy()
-        labels = draw_prediction(view, models[name], latest_frame_times[name], fitter, arm_target, args)
+        draw_prediction(view, models[name], latest_frame_times[name], fitter, arm_target, args)
         ball = latest_balls[name]
         if ball is not None:
             cv2.circle(view, (int(ball[0]), int(ball[1])), max(int(ball[2]), 3) + 4, (0, 255, 0), 2)
-        height, width = view.shape[:2]
-        flipped = name in setup3d.UPSIDE_DOWN_CAMERAS
-        if flipped:
+        if name in setup3d.UPSIDE_DOWN_CAMERAS:
             view = cv2.rotate(view, cv2.ROTATE_180)
         scale = VIEW_HEIGHT / view.shape[0]
         view = cv2.resize(view, (round(view.shape[1] * scale), VIEW_HEIGHT))
-        for label, (u, v) in labels:
-            if flipped:
-                u, v = width - 1 - u, height - 1 - v
-            cv2.putText(view, label, (int(u * scale) + 10, int(v * scale) - 10),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, CROSSING_COLOR, 2)
-        camera_stats = stats[name]
-        tc.draw_text(view, f'{name}: {camera_stats.fps():.0f} fps  lag {camera_stats.last_lag_ms:.0f} ms  '
-                           f'skipped {camera_stats.skipped_total}', 0.6)
+        tc.draw_text(view, f'{name}: {stats[name].fps():.0f} fps  lag {stats[name].last_lag_ms:.0f} ms  '
+                           f'skipped {stats[name].skipped_total}', 0.6)
         views.append(view)
     combined = cv2.hconcat(views)
     cv2.putText(combined, f'arm target y {arm_target[1]:+.3f}  z {arm_target[2]:+.3f}', (20, VIEW_HEIGHT - 20),
