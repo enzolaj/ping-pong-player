@@ -1,3 +1,10 @@
+"""Fits midair ball's path on table.
+
+Constant accel on each axis (friction slows it pretty steadily), fit to last fraction of a
+second of detections. Times measured from newest detection, so fitted start values = where
+ball is right now and how fast it's going.
+"""
+
 import math
 
 import numpy as np
