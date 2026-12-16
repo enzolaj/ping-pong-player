@@ -1,13 +1,19 @@
+"""Run flight_test.py unchanged against the MuJoCo simulator instead of real cameras and a real Pi.
+
+python3 scripts/sim_flight_test.py --top-delay 0.09 [--throw x0 y0 z0 y z T] [--headless]
+Simulator options are read first; everything else goes to flight_test. The physics, fits and
+targets are saved as a recording for sim/render.py.
+"""
 import argparse
 import os
 import pickle
 import sys
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import cv2
 import numpy as np
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import sim  # sets up import paths
 import camera_setup_3d as setup3d
 import flight_test
@@ -22,6 +28,7 @@ DEFAULT_THROW = (1.1, 0.05, 0.25, 0.03, 0.17, 0.5)
 
 
 def parse_sim_args():
+    """Read the simulator options and leave the rest of the command line for flight_test."""
     p = argparse.ArgumentParser(add_help=False)
     # release point and crossing (fitter frame, m), and flight time (s)
     p.add_argument('--throw', type=float, nargs=6, default=DEFAULT_THROW)
@@ -36,9 +43,12 @@ def parse_sim_args():
 
 
 class RecordingFitter(flight_test.FlightFitter):
+    """FlightFitter that also records every fit it makes, with its time."""
+
     fits = []
 
     def fit(self):
+        """Fit as usual and record the result."""
         result = super().fit()
         if result is not None:
             RecordingFitter.fits.append((flight_test.time.monotonic(), dict(result)))
@@ -46,6 +56,7 @@ class RecordingFitter(flight_test.FlightFitter):
 
 
 def main():
+    """Start the simulator, run flight_test against it, and save the recording."""
     sim_args = parse_sim_args()
     flight_args = flight_test.parse_args()
     os.makedirs(sim_args.out_dir, exist_ok=True)
@@ -64,6 +75,7 @@ def main():
     setup3d.TimedCamera = lambda src, size, fps, delay_s: handle.camera(src, delay_s)
     real_load_camera_model = flight_test.load_camera_model
 
+    # mujoco renders a perfect pinhole, so the real lens distortion has to go
     def load_camera_model(name):
         camera = real_load_camera_model(name)
         camera.dist = np.zeros(5)

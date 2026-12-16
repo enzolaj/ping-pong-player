@@ -1,9 +1,9 @@
-"""Finding the ball in a camera frame wrt pixel frame only
-"""
+"""Finding the ball in a camera frame wrt pixel frame only."""
+
+import math
 
 import cv2
 import numpy as np
-import math
 
 # hsv thresholds
 TOP_HSV = (35, 60, 100, 85, 255, 255)
@@ -11,8 +11,7 @@ SIDE_HSV = (58, 70, 90, 82, 255, 255)
 
 
 def color_mask(frame, hsv_range):
-    '''
-    creates a binary mask for pixels falling within the HSV threshold range
+    """Create a binary mask for pixels falling within the HSV threshold range.
 
     args:
         frame: input BGR image
@@ -20,7 +19,7 @@ def color_mask(frame, hsv_range):
 
     outputs:
         np.ndarray: uint8 mask where matching pixels are white
-    '''
+    """
     h_min, s_min, v_min, h_max, s_max, v_max = hsv_range
     # create arrays
     lower = np.array([h_min, s_min, v_min], dtype=np.uint8)
@@ -30,9 +29,9 @@ def color_mask(frame, hsv_range):
     mask = cv2.inRange(hsv, lower, upper)
     return mask
 
-def scaled_half_box(du, dv, speed_multiplier =1.5, min_half=80, max_half=300):
-    '''
-    computes a clamped search-window half-size in pixels from frame to frame motion
+
+def scaled_half_box(du, dv, speed_multiplier=1.5, min_half=80, max_half=300):
+    """Compute a clamped search-window half-size in pixels from frame to frame motion.
 
     args:
         du (float): horizontal displacement in pixels between consecutive detections
@@ -43,16 +42,16 @@ def scaled_half_box(du, dv, speed_multiplier =1.5, min_half=80, max_half=300):
 
     outputs:
         int: clamped half-size of the square search region in pixels
-    '''
+    """
     # displacement between detections (euclidean)
     speed = math.hypot(du, dv)
     # make search box larger during faster movement by multiplying by gain
     size = speed_multiplier * speed
-    return int(max(min_half, min(max_half, round(size)))) # has clamp
+    return int(max(min_half, min(max_half, round(size))))  # has clamp
 
-def center_search(frame, hsv_range, min_area = 40, max_area = 20000, prev_detection = None, velocity = (0.0, 0.0)):
-    '''
-    search a predicted region of interest around the prior detection, falling back to the full frame
+
+def center_search(frame, hsv_range, min_area=40, max_area=20000, prev_detection=None, velocity=(0.0, 0.0)):
+    """Search a predicted region of interest around the prior detection, falling back to the full frame.
 
     args:
         frame (np.ndarray): input bgr image frame from opencv
@@ -64,26 +63,27 @@ def center_search(frame, hsv_range, min_area = 40, max_area = 20000, prev_detect
 
     outputs:
         detection, search_box (tuple): position and search box
-    '''
+    """
     h, w = frame.shape[:2]
     if prev_detection is not None:
 
-        u_prev, v_prev, _= prev_detection # have to keep the third element (rad_px used to draw circle)
+        u_prev, v_prev, _ = prev_detection  # have to keep the third element (rad_px used to draw circle)
         du, dv = velocity
 
         # project one frame ahead
         pred_u = u_prev + du
         pred_v = v_prev + dv
+        # faster ball = bigger prediction miss in px, so the box grows w/ speed
         hb = scaled_half_box(du, dv)
 
         # clamp to bounds
         x0 = max(0, int(pred_u - hb))
         y0 = max(0, int(pred_v - hb))
-        x1 = min(w, int(pred_u+ hb))
+        x1 = min(w, int(pred_u + hb))
         y1 = min(h, int(pred_v + hb))
 
         # crop when the box has a non-zero width and height
-        if x1 > x0 and y1>y0:
+        if x1 > x0 and y1 > y0:
             box = (x0, y0, x1, y1)
             crop = frame[y0:y1, x0:x1]
             found = detect_ball(crop, hsv_range, min_area, max_area)
@@ -93,9 +93,9 @@ def center_search(frame, hsv_range, min_area = 40, max_area = 20000, prev_detect
     # go back to full frame if the previous detection was none
     return detect_ball(frame, hsv_range, min_area, max_area), None
 
+
 def detect_ball(region_frame, hsv_range, min_area, max_area):
-    '''
-    find the largest contour within an area range inside a frame or crop and fit a circle
+    """Find the largest contour within an area range inside a frame or crop and fit a circle.
 
     args:
         region_frame: bgr image or cropped sub-region to search
@@ -106,7 +106,7 @@ def detect_ball(region_frame, hsv_range, min_area, max_area):
     outputs:
         tuple: pixel coordinates for the largest qualifying contour or none if no
             valid contour is found
-    '''
+    """
     # mask inside the search region
     mask = color_mask(region_frame, hsv_range)
 
@@ -121,6 +121,7 @@ def detect_ball(region_frame, hsv_range, min_area, max_area):
     best_area = -1.0
 
     # pick the largest contour of the bounded
+    # min_area skips specks of noise, max_area skips big same-colored stuff in the background
     for cnt in contours:
         area = cv2.contourArea(cnt)
         if min_area <= area <= max_area and area > best_area:
@@ -134,24 +135,23 @@ def detect_ball(region_frame, hsv_range, min_area, max_area):
     (cx, cy), radius = cv2.minEnclosingCircle(best_cont)
     return (float(cx), float(cy), float(radius))
 
+
 def main():
-    '''
-    run live webcam ball tracking with predicted roi cropping and visualization windows
+    """Run live webcam ball tracking with predicted roi cropping and visualization windows.
 
     args:
         none
 
     outputs:
         none: opens display windows until the esc key is pressed
-    '''
-
+    """
     # open cam
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
         print("could not open video...")
         return
 
-    prev_detection= None
+    prev_detection = None
     velocity = (0.0, 0.0)
 
     while True:
@@ -160,7 +160,7 @@ def main():
             # reached end of video
             break
 
-        #create mask
+        # create mask
         mask = color_mask(frame, TOP_HSV)
         # search predicted region first
         detection, search_box = center_search(

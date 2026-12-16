@@ -1,5 +1,7 @@
-"""MuJoCo stills and GIFs of a scripts/sim_eval.py sweep: every throw of a condition drawn into the
-sim scene from sim/render.py's hero camera, blocked throws green (solid), missed red (dashed).
+"""MuJoCo stills and GIFs of a scripts/sim_eval.py sweep.
+
+Every throw of a condition is drawn into the sim scene from sim/render.py's hero camera: blocked throws
+green (solid), missed red (dashed).
 
 python3 sim/render_eval.py data/sim_eval/<name>/results.pkl
   -> data/sim_eval/<name>/render_<condition>.png, plus render_all.png (all conditions tiled)
@@ -15,11 +17,11 @@ import pickle
 import subprocess
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import cv2
 import mujoco
 import numpy as np
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import sim  # sets up import paths
 from sim import render
 from sim.arm import HOME_ANGLES_DEG, URDF_JOINT_NAMES, urdf_angles_from_dh
@@ -47,6 +49,7 @@ render.LINE_RADIUS = LINE_RADIUS   # render.add_segment reads it
 
 
 def add_sphere(scene, center, radius, rgba):
+    """Add a flat-colored sphere to the scene."""
     geom = scene.geoms[scene.ngeom]
     mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_SPHERE, np.array([radius, 0, 0]), np.asarray(center, float),
                         np.eye(3).ravel(), np.asarray(rgba, np.float32))
@@ -64,7 +67,7 @@ def flight_end(run):
 
 
 def add_throw(scene, run, samples_shown=None):
-    """The ball's path, dashed if it got through. Partway (samples_shown < its end): grey trail + ball."""
+    """Draw the ball's path, dashed if it got through, or a grey trail + ball while it's still flying."""
     end = flight_end(run)
     shown = end if samples_shown is None else min(samples_shown, end)
     if shown <= 0:
@@ -83,6 +86,8 @@ def add_throw(scene, run, samples_shown=None):
 
 
 class SweepRenderer:
+    """Renders sweep throws over the scene with the arm at its home pose."""
+
     def __init__(self):
         self.model = load_scene()
         self.data = mujoco.MjData(self.model)
@@ -105,7 +110,7 @@ class SweepRenderer:
         self.camera.azimuth = math.degrees(math.atan2(-offset[1], -offset[0]))
 
     def image(self, runs, title, subtitle, samples_shown=None):
-        """samples_shown: per run, how much of its path to draw (None = all of every path)."""
+        """Draw the throws; samples_shown says how much of each path to draw (None = all)."""
         self.renderer.update_scene(self.data, self.camera)
         scene = self.renderer.scene
         render.add_plane_outline(scene, BLOCK_PLANE_X, REACH_Y, REACH_Z[0], REACH_Z[1])
@@ -128,15 +133,18 @@ class SweepRenderer:
 
 
 def inside_reach(run):
+    """Return whether a throw was aimed inside the arm's reach box."""
     return abs(run['cross_y']) <= REACH_Y + 1e-9 and REACH_Z[0] <= run['cross_z'] <= REACH_Z[1] + 1e-9
 
 
 def titles(data, condition, runs):
+    """Return the title and subtitle for one condition's render."""
     settings = {**data['baseline'], **data['conditions'][condition]}
     inside = [r for r in runs if inside_reach(r)]
     title = f'{condition}: {sum(r["blocked"] for r in inside)}/{len(inside)} blocked inside reach'
+    delay = 'corrected' if settings['told_delay'] else 'not corrected'
     subtitle = (f'{len(runs)} throws, {settings["flight_time"]:.2f} s to the plane, released '
-                f'{settings["release_z"]:.2f} m up, overhead delay {"corrected" if settings["told_delay"] else "not corrected"}')
+                f'{settings["release_z"]:.2f} m up, overhead delay {delay}')
     return title, subtitle
 
 
@@ -175,6 +183,7 @@ def write_gif(renderer, data, condition, out_dir):
 
 
 def main():
+    """Render still images per condition, or an animated GIF of one condition with --gif."""
     p = argparse.ArgumentParser()
     p.add_argument('results')
     p.add_argument('--gif', default=None)   # a condition name, e.g. baseline

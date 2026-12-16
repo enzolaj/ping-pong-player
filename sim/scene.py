@@ -1,3 +1,4 @@
+"""Build the MuJoCo scene (table, ball, cameras at their calibrated poses, arm from its URDF)."""
 import math
 import os
 import xml.etree.ElementTree as ET
@@ -39,7 +40,9 @@ PHYSICS_TIMESTEP = 0.0005   # s; short so the ball's bounces stay crisp
 
 # small geometry helpers
 
+
 def table_to_model_matrix():
+    """Return the 4x4 pose of the robot (model) frame in the table frame."""
     theta = math.radians(tc.ROBOT_ROTATION_DEG)
     pose = np.eye(4)
     pose[:3, :3] = [[math.cos(theta), -math.sin(theta), 0], [math.sin(theta), math.cos(theta), 0], [0, 0, 1]]
@@ -48,6 +51,7 @@ def table_to_model_matrix():
 
 
 def quat_from_axes(x_axis, y_axis, z_axis):
+    """Return the quaternion of a rotation given by its three axes."""
     rotation = np.column_stack([x_axis, y_axis, z_axis]).astype(np.float64)
     quat = np.zeros(4)
     mujoco.mju_mat2Quat(quat, rotation.ravel())
@@ -55,15 +59,18 @@ def quat_from_axes(x_axis, y_axis, z_axis):
 
 
 def quat_about_z(angle_deg):
+    """Return the quaternion of a rotation about z."""
     half = math.radians(angle_deg) / 2
     return np.array([math.cos(half), 0.0, 0.0, math.sin(half)])
 
 
 def fmt(values):
+    """Format numbers as a space-separated MuJoCo attribute string."""
     return ' '.join(f'{float(v):.6g}' for v in values)
 
 
 def camera_position_and_axes(name):
+    """Return a calibrated camera's position and rotation in the table frame."""
     camera = setup3d.load_camera(name)
     rotation = camera['R']
     return -rotation.T @ camera['t'].ravel(), rotation
@@ -72,6 +79,7 @@ def camera_position_and_axes(name):
 # arm from the URDF
 
 def arm_mjcf_from_urdf():
+    """Convert the arm URDF to MuJoCo XML; return (assets, worldbody items)."""
     spec = mujoco.MjSpec.from_file(os.path.join(URDF_PACKAGE_DIR, 'urdf', 'armpi_fpv.urdf'))
     for mesh in spec.meshes:
         mesh.file = os.path.join(URDF_PACKAGE_DIR, 'meshes', os.path.basename(mesh.file))
@@ -100,6 +108,7 @@ def arm_mjcf_from_urdf():
 # MJCF pieces
 
 def camera_elements():
+    """Return MuJoCo camera elements matching each real camera's pose and intrinsics."""
     lines = []
     for name in CAMERA_NAMES:
         position, rotation = camera_position_and_axes(name)
@@ -115,6 +124,7 @@ def camera_elements():
 
 
 def floating_camera_bodies():
+    """Return box geoms showing where each camera sits."""
     sizes = {'top': (0.038, 0.078, 0.005), 'side': (0.062, 0.0145, 0.013)}   # phone; RealSense D455 (half sizes)
     lines = []
     for name in CAMERA_NAMES:
@@ -122,7 +132,8 @@ def floating_camera_bodies():
         right, down, forward = rotation
         body_half = sizes[name]
         quat = quat_from_axes(right, -down, -forward)   # local z points backward, out of the lens
-        lines.append(f'<geom type="box" size="{fmt(body_half)}" pos="{fmt(position - forward * (body_half[2] + 0.004))}" '
+        body_center = position - forward * (body_half[2] + 0.004)
+        lines.append(f'<geom type="box" size="{fmt(body_half)}" pos="{fmt(body_center)}" '
                      f'quat="{fmt(quat)}" material="camera" contype="0" conaffinity="0"/>')
         lines.append(f'<geom type="cylinder" size="0.008 0.002" pos="{fmt(position - forward * 0.002)}" '
                      f'quat="{fmt(quat)}" material="lens" contype="0" conaffinity="0"/>')
@@ -130,6 +141,7 @@ def floating_camera_bodies():
 
 
 def robot_body(arm_worldbody_items):
+    """Return the robot body XML: chassis stand-in plus the arm, placed at the robot base."""
     model_pose = table_to_model_matrix()
     floor_in_model = setup3d.TABLE_Z_IN_MODEL
     chassis_half_height = (ARM_BASE_ABOVE_MODEL_ORIGIN - floor_in_model) / 2
@@ -137,14 +149,17 @@ def robot_body(arm_worldbody_items):
     return f'''
     <body name="robot" pos="{fmt(model_pose[:3, 3])}" quat="{fmt(quat_about_z(tc.ROBOT_ROTATION_DEG))}">
       <geom name="chassis" type="box" size="{fmt((*CHASSIS_HALF_FOOTPRINT, chassis_half_height))}"
-            pos="{CHASSIS_CENTER_BEHIND_ARM} 0 {floor_in_model + chassis_half_height:.4f}" material="chassis" contype="1" conaffinity="2"/>
-      <body name="arm_base" pos="0 0 {ARM_BASE_ABOVE_MODEL_ORIGIN:.5f}" quat="{fmt(quat_about_z(URDF_YAW_IN_MODEL_DEG))}">
+            pos="{CHASSIS_CENTER_BEHIND_ARM} 0 {floor_in_model + chassis_half_height:.4f}"
+            material="chassis" contype="1" conaffinity="2"/>
+      <body name="arm_base" pos="0 0 {ARM_BASE_ABOVE_MODEL_ORIGIN:.5f}"
+            quat="{fmt(quat_about_z(URDF_YAW_IN_MODEL_DEG))}">
         {arm_items}
       </body>
     </body>'''
 
 
 def build_scene_xml():
+    """Return the full scene XML."""
     arm_assets, arm_worldbody_items = arm_mjcf_from_urdf()
     arm_asset_xml = '\n'.join(ET.tostring(item, encoding='unicode') for item in arm_assets)
     camera_sizes = [setup3d.load_intrinsics(name)[2] for name in CAMERA_NAMES]
@@ -164,7 +179,8 @@ def build_scene_xml():
   </visual>
 
   <asset>
-    <texture name="sky" type="skybox" builtin="flat" rgb1="0.97 0.97 0.97" rgb2="0.97 0.97 0.97" width="16" height="16"/>
+    <texture name="sky" type="skybox" builtin="flat" rgb1="0.97 0.97 0.97" rgb2="0.97 0.97 0.97"
+             width="16" height="16"/>
     <texture name="grid" type="2d" builtin="checker" rgb1="0.93 0.93 0.93" rgb2="0.93 0.93 0.93"
              mark="edge" markrgb="0.86 0.86 0.86" width="256" height="256"/>
     <material name="floor" texture="grid" texrepeat="4 4" texuniform="true" specular="0" shininess="0"/>
@@ -177,7 +193,8 @@ def build_scene_xml():
   </asset>
 
   <worldbody>
-    <light name="overhead" directional="true" pos="0 0 3" dir="0.2 0.3 -1" diffuse="0.35 0.35 0.35" specular="0 0 0" castshadow="false"/>
+    <light name="overhead" directional="true" pos="0 0 3" dir="0.2 0.3 -1" diffuse="0.35 0.35 0.35"
+           specular="0 0 0" castshadow="false"/>
     <!-- the floor touches only the ball, through the tuned pair below -->
     <geom name="floor" type="plane" size="8 8 0.05" material="floor" contype="0" conaffinity="0"/>
     {camera_elements()}
@@ -208,4 +225,5 @@ def build_scene_xml():
 
 
 def load_scene():
+    """Build and compile the MuJoCo model."""
     return mujoco.MjModel.from_xml_string(build_scene_xml())

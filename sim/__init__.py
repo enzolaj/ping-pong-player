@@ -1,3 +1,8 @@
+"""MuJoCo simulator that runs the real laptop and Pi code against simulated cameras.
+
+Importing it puts the repo, scripts/ and funrobo_kinematics on the import path and
+turns on offscreen rendering.
+"""
 import os
 import sys
 

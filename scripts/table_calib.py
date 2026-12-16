@@ -1,5 +1,4 @@
-"""Table setup for no-ROS block test: where things are, camera, tags, ball, and Pi.
-"""
+"""Table setup for no-ROS block test: where things are, camera, tags, ball, and Pi."""
 import argparse
 import json
 import math
@@ -110,6 +109,7 @@ class Camera:
             time.sleep(0.01)
 
     def _run(self):
+        """Read frames forever on the thread, keeping only the newest."""
         # runs on thread, each new frame just overwrites last one
         while self.running:
             ok, frame = self.cap.read()
@@ -121,7 +121,7 @@ class Camera:
                     self.count += 1
 
     def read(self):
-        """Returns (frame, arrival_time, frame_number).
+        """Return (frame, arrival_time, frame_number).
 
         frame_number lets caller tell new frame from one it already saw.
         """
@@ -129,6 +129,7 @@ class Camera:
             return self.frame, self.t, self.count
 
     def close(self):
+        """Stop the thread before releasing the camera."""
         # releasing while thread still inside cap.read() makes opencv's ffmpeg reader crash
         # whole program, so stop thread first
         self.running = False
@@ -144,7 +145,7 @@ _tag_detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(TAG_DI
 
 
 def detect_tags(frame):
-    """Finds every tag in view. Returns {printed_id: 4x2 array of corner pixels}."""
+    """Find every tag in view. Returns {printed_id: 4x2 array of corner pixels}."""
     # detector works on grayscale, gives back ids as column array (or None)
     corners, ids, _ = _tag_detector.detectMarkers(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
     found = {}
@@ -258,6 +259,7 @@ class PiLink:
         self.sock.setblocking(False)
 
     def send(self, x, y, z):
+        """Send one model-frame target to the Pi."""
         # 3 little-endian floats, format pi_server.py unpacks
         self.sock.sendto(struct.pack('<3f', x, y, z), self.addr)
 
@@ -273,7 +275,7 @@ class PiLink:
 # saving tag view
 
 def main():
-    """Finds 4 tags, averages homography, saves it to data/calib.json."""
+    """Find 4 tags, average the homography, and save it to data/calib.json."""
     p = argparse.ArgumentParser()
     p.add_argument('--cam', required=True, help='camera index or droidcam url http://PHONE_IP:4747/video')
     p.add_argument('--ids', nargs=4, type=int, default=[0, 1, 2, 3],

@@ -24,6 +24,7 @@ config.pixel_width = 1600
 config.pixel_height = 1000
 config.frame_rate = 60
 
+
 def camera_body(lens, forward, right, size=0.35, color=INK, lens_color=MUTED):
     """Small pyramid for a camera: apex at the lens, opening along `forward`."""
     lens, forward, right = (np.asarray(v, dtype=float) for v in (lens, forward, right))
@@ -67,11 +68,13 @@ class PlotFrame(VGroup):
         corner = self.c2p(x_range[0], y_range[0])
         spines = VGroup(Line(corner, self.c2p(x_range[1], y_range[0])),
                         Line(corner, self.c2p(x_range[0], y_range[1]))).set_stroke(MUTED, width=2.5)
-        x_label = MathTex(x_symbol, font_size=40, color=MUTED).next_to(self.c2p(x_range[1], y_range[0]), RIGHT, buff=0.2)
+        x_label = MathTex(x_symbol, font_size=40, color=MUTED).next_to(
+            self.c2p(x_range[1], y_range[0]), RIGHT, buff=0.2)
         y_label = MathTex(y_symbol, font_size=40, color=MUTED).next_to(self.c2p(x_range[0], y_range[1]), UP, buff=0.2)
         self.add(spines, x_label, y_label)
 
     def c2p(self, x, y):
+        """Map a data point (x, y) to a screen point."""
         fx = (x - self.x_range[0]) / (self.x_range[1] - self.x_range[0])
         fy = (y - self.y_range[0]) / (self.y_range[1] - self.y_range[0])
         return self.origin + np.array([fx * self.plot_width, fy * self.plot_height, 0])

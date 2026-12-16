@@ -1,11 +1,12 @@
-"""Figure E: with g known, adding (g/2) dt^2 to each height leaves a line, fit with 2 numbers instead of 3.
-    ./export.sh known_gravity.py KnownGravity 1.0
+"""With g known, adding (g/2) dt^2 to each height leaves a line to fit (website Figure 8).
+
+./export.sh known_gravity.py KnownGravity 1.0
 """
 import os
 import sys
 
 import numpy as np
-from manim import (Create, Dot, FadeIn, FadeOut, Scene, ValueTracker, VGroup, VMobject,
+from manim import (Create, Dot, FadeOut, Scene, ValueTracker, VGroup, VMobject,
                    always_redraw, smooth)
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -21,7 +22,10 @@ PREDICT_TO = 0.40                   # draw the fitted arc this far ahead (s)
 
 
 class KnownGravity(Scene):
+    """Manim scene for the known-gravity figure."""
+
     def construct(self):
+        """Animate the scene."""
         newest = SAMPLE_TIMES[-1]
         dts = SAMPLE_TIMES - newest
         position, velocity, _ = fit_axis_known_accel(list(dts), list(MEASURED_Z), -GRAVITY)
@@ -45,7 +49,7 @@ class KnownGravity(Scene):
             return VGroup(*ghosts, *moved)
 
         def fit_curve(t_from, t_to, opacity):
-            """The fit at the current straightening: a line at 1, the arc at 0."""
+            """Return the fit at the current straightening: a line at 1, the arc at 0."""
             k = straighten.get_value()
             times = np.linspace(t_from, t_to, 60)
             dt = times - newest

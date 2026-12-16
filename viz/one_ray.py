@@ -1,5 +1,6 @@
-"""Figure A: a ball sliding along a camera's ray stays on the same pixel (inset); off the ray, it moves.
-    ./export.sh one_ray.py OneRay 0.5
+"""A ball sliding along a camera's ray stays on the same pixel, off the ray it moves (website Figure 4).
+
+./export.sh one_ray.py OneRay 0.5
 """
 import numpy as np
 from manim import (DEGREES, UL, Dot, Dot3D, Line, Rectangle, ThreeDScene, ValueTracker, VGroup,
@@ -16,6 +17,7 @@ FOCAL = 1.3                      # inset scale: image coordinate = FOCAL * (side
 
 
 def camera_axes():
+    """Return the camera's lens position and its forward, right and up directions."""
     forward = np.array(CAMERA['forward'], float)
     forward /= np.linalg.norm(forward)
     right = np.array(CAMERA['right'], float)
@@ -26,7 +28,7 @@ def camera_axes():
 
 
 def ball_position(clock):
-    """clock 0..1: out along the ray and back; 1..2: up off the ray and back. Ends where it starts."""
+    """Clock 0..1: out along the ray and back; 1..2: up off the ray and back. Ends where it starts."""
     lens, forward, _, up = camera_axes()
     if clock <= 1.0:
         distance = NEAR + (FAR - NEAR) * np.sin(np.pi * clock) ** 2
@@ -43,7 +45,10 @@ def image_point(point):
 
 
 class OneRay(ThreeDScene):
+    """Manim scene for the one-ray figure."""
+
     def construct(self):
+        """Animate the scene."""
         clock = ValueTracker(0.0)
         self.set_camera_orientation(phi=70 * DEGREES, theta=-62 * DEGREES, zoom=1.05,
                                     frame_center=(0.0, 0.3, 1.4))

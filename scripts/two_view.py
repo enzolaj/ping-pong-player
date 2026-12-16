@@ -1,9 +1,11 @@
+"""Camera geometry: pixel to 3D ray, ray/plane intersections and two-ray triangulation."""
 import cv2
 import numpy as np
 
 
 def pixel_to_ray(camera, u, v):
     """Return (origin, direction) in table frame for pixel (u, v); direction is unit length."""
+    # undistortPoints removes lens distortion and K, leaving the ray's direction in camera coords (z = 1)
     pixel = np.array([[[u, v]]], dtype=np.float64)
     undistorted = cv2.undistortPoints(pixel, camera.K, camera.dist)
     x_n, y_n = undistorted[0, 0]
@@ -13,10 +15,11 @@ def pixel_to_ray(camera, u, v):
     R = np.asarray(camera.R, dtype=np.float64)
     t = np.asarray(camera.t, dtype=np.float64).reshape(3)
 
+    # R, t map table -> camera, so R^T takes the direction back to the table frame
     direction = R.T @ dir_cam
     direction /= np.linalg.norm(direction)
 
-    origin = -R.T @ t
+    origin = -R.T @ t  # camera center in table coords
 
     return origin, direction
 
@@ -58,6 +61,7 @@ def side_position(side_camera, u, v, sideways_position, sideways_axis):
     axis = np.asarray(sideways_axis, dtype=np.float64)
     axis = axis / np.linalg.norm(axis)
 
+    # plane where the sideways coord is known, normal to the sideways axis
     plane_point = sideways_position * axis
     return intersect_vertical_plane(origin, direction, plane_point, axis)
 
@@ -70,6 +74,7 @@ def triangulate(camera_a, pixel_a, camera_b, pixel_b):
     o1, d1 = pixel_to_ray(camera_a, pixel_a[0], pixel_a[1])
     o2, d2 = pixel_to_ray(camera_b, pixel_b[0], pixel_b[1])
 
+    # closest points on two skew lines, closed form (rays rarely cross exactly bc of noise)
     w0 = o1 - o2
     b = np.dot(d1, d2)
     d = np.dot(d1, w0)
@@ -87,6 +92,6 @@ def triangulate(camera_a, pixel_a, camera_b, pixel_b):
     closest_b = o2 + t * d2
 
     midpoint = 0.5 * (closest_a + closest_b)
-    ray_gap = float(np.linalg.norm(closest_a - closest_b))
+    ray_gap = float(np.linalg.norm(closest_a - closest_b))  # how much the cams disagree, handy for debugging
 
     return midpoint, ray_gap

@@ -1,7 +1,9 @@
-"""Figure D: the cameras aren't in sync, so each frame's ray is cut by the plane the current fit
-predicts for the coordinate that camera can't see (height for the top one, sideways for the side one).
-Each plane shows the fit in that camera's view: a straight line from above, a parabola from the side.
-    ./export.sh fill_in.py FillIn 0.405
+"""Each camera's ray gets cut by the plane the current fit predicts (website Figure 7).
+
+The cameras aren't in sync, so each frame's ray is cut where the fit says the coordinate that camera
+can't see should be (height for the top one, sideways for the side one). From above the fit looks like
+a straight line, from the side a parabola.
+./export.sh fill_in.py FillIn 0.405
 """
 import numpy as np
 from manim import (DEGREES, Dot3D, FadeIn, FadeOut, Line, Polygon, ThreeDScene, ValueTracker,
@@ -50,6 +52,7 @@ RESET_S = 0.6             # fade back to the starting state
 # the algorithm
 def fit_coefficients(points):
     """Line fit in x and y, known gravity in z (the same fit as fit_axis_known_accel).
+
     Returns per-axis (c0, c1, c2) of c0 + c1 t + c2 t^2, so the drawing can blend one fit into the next.
     """
     times = np.array([t for t, _ in points])
@@ -63,6 +66,7 @@ def fit_coefficients(points):
 
 
 def evaluate(coefficients, t):
+    """Evaluate quadratic fits (one row of coefficients per axis) at time t."""
     return coefficients[:, 0] + coefficients[:, 1] * t + coefficients[:, 2] * t * t
 
 
@@ -94,12 +98,16 @@ def simulate():
 
 # drawing
 def ramp(x, length):
+    """Return x / length clamped to 0..1, for fading things in."""
     return float(np.clip(x / length, 0.0, 1.0))
 
 
 def fit_plane(axis, value, coefficients):
-    """The plane coordinate[axis] = value, with the fit drawn on it: seen from above (axis 2) the fit
-    is the straight line y(x), seen from the side (axis 1) it's the parabola z(x)."""
+    """Return the plane coordinate[axis] = value with the fit drawn on it.
+
+    Seen from above (axis 2) the fit is the straight line y(x); seen from the side (axis 1) it's the
+    parabola z(x).
+    """
     (x0, x1), (y0, y1), (z0, z1) = PLANE_X, PLANE_Y, PLANE_Z
     if axis == 2:
         corners = [(x0, y0, value), (x1, y0, value), (x1, y1, value), (x0, y1, value)]
@@ -115,7 +123,10 @@ def fit_plane(axis, value, coefficients):
 
 
 class FillIn(ThreeDScene):
+    """Manim scene for the fill-in figure."""
+
     def construct(self):
+        """Animate the scene."""
         seeds, frames, fits = simulate()
         clock = ValueTracker(CLOCK_START)
         self.set_camera_orientation(phi=76 * DEGREES, theta=-50 * DEGREES, zoom=1.05,
@@ -133,7 +144,7 @@ class FillIn(ThreeDScene):
 
         # helpers on the clock
         def fit_now(now):
-            """The fit as drawn: blends to the new fit just after each point is taken in."""
+            """Return the fit as drawn: it blends to the new fit just after each point is taken in."""
             coefficients = fits[0]
             for i, f in enumerate(frames):
                 blend = ramp(now - f['t'] - POINT_AT, FIT_BLEND)

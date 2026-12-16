@@ -1,6 +1,7 @@
-"""Figure F: FlightFitter's sliding window, a rejected outlier, and a bounce flushing the window.
+"""FlightFitter's sliding window, a rejected outlier, and a bounce flushing the window (website Figure 9).
+
 The window is 0.2 s here instead of the robot's 0.5 s so the sliding is easy to see.
-    ./export.sh sliding_window.py SlidingWindow 0.47
+./export.sh sliding_window.py SlidingWindow 0.47
 """
 import os
 import sys
@@ -11,7 +12,7 @@ from manim import (Dot, FadeOut, Line, Polygon, Scene, ValueTracker, VGroup, VMo
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from pingpong.trajectory_fit_air import FlightFitter, axis_value_at
-from report_style import (DETECTION, FIT, MUTED, PlotFrame, REJECTED, TRUTH, still_requested)
+from report_style import (DETECTION, FIT, PlotFrame, REJECTED, TRUTH, still_requested)
 
 WINDOW_S = 0.2
 SAMPLE_DT = 0.025
@@ -23,7 +24,7 @@ END_T = 0.70
 
 
 def true_height(t):
-    """A falling arc, a bounce (losing some speed), and a second, lower arc."""
+    """Return the true height: a falling arc, a bounce (losing some speed), and a second, lower arc."""
     z = 0.30 + 0.9 * t - 4.905 * t * t
     if z >= BOUNCE_Z:
         return z
@@ -35,8 +36,10 @@ def true_height(t):
 
 
 def replay():
-    """Feed the samples to FlightFitter. Returns samples [(t, z)] and per-sample state after it:
-    status, the times kept for z, and the fit."""
+    """Feed the samples to FlightFitter.
+
+    Returns samples [(t, z)] and per-sample state after it: status, the times kept for z, and the fit.
+    """
     fitter = FlightFitter(window_s=WINDOW_S, min_points=4, outlier_dist=0.04, max_outliers=3,
                           table_z=TABLE_Z, ball_radius=BOUNCE_Z - TABLE_Z)
     samples, states = [], []
@@ -51,7 +54,10 @@ def replay():
 
 
 class SlidingWindow(Scene):
+    """Manim scene for the sliding-window figure."""
+
     def construct(self):
+        """Animate the scene."""
         samples, states = replay()
         clock = ValueTracker(-0.01)
         plot = PlotFrame(x_range=(-0.02, 0.76), y_range=(0.0, 0.40), width=10.5, height=5.6,

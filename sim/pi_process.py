@@ -1,3 +1,4 @@
+"""Runs the real Pi arm server in its own process against the fake robot and sim clock."""
 import os
 import socket
 import sys
@@ -11,11 +12,14 @@ sys.path.insert(0, os.path.join(sim.REPO_DIR, 'pi'))
 
 
 class PrefixedOutput:
+    """Prefixes each printed line with [pi] so Pi output is easy to tell apart."""
+
     def __init__(self, stream):
         self.stream = stream
         self.at_line_start = True
 
     def write(self, text):
+        """Write text, adding the prefix at the start of each line."""
         for piece in text.splitlines(keepends=True):
             if self.at_line_start:
                 self.stream.write('[pi] ')
@@ -24,10 +28,12 @@ class PrefixedOutput:
         self.stream.flush()
 
     def flush(self):
+        """Flush the wrapped stream."""
         self.stream.flush()
 
 
 def run_pi(motion, shared_t0, sim_ready, pi_ready, settings):
+    """Start the Pi arm server with the fake robot, the sim clock and this sim's own address."""
     sys.stdout = PrefixedOutput(sys.stdout)
     sim_ready.wait()
     clock = SimClock(shared_t0.value, settings['time_scale'])

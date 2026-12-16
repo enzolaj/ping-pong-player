@@ -1,3 +1,9 @@
+"""Find each camera's pose in the table frame from AprilTags, plus camera tools the other scripts share.
+
+python3 scripts/camera_setup_3d.py --cam <N> --name top --size 1280 720
+Saves to data/cameras_3d.json. The tag layout, timestamped camera reader and calibration loaders here
+are also used by flight_test.py and the simulator.
+"""
 import argparse
 import json
 import os
@@ -50,13 +56,14 @@ WALL_LEAN_DEG = 2.5
 # making the side camera's near floor tag 4 line up (2026-12-14)
 WALL_YAW_DEG = 5.0
 
-TABLE_Z_IN_MODEL = 0.020
+TABLE_Z_IN_MODEL = 0.020  # table surface sits 2 cm above the robot's base origin
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), '..', 'data')
 CAMERAS_PATH = os.path.join(DATA_DIR, 'cameras_3d.json')
 
 
 def build_tag_layout():
+    """Return each tag's (center, top direction, facing direction) in the table frame."""
     layout = {}
     for position, (x_cm, y_cm) in FLOOR_TAG_CENTERS_CM.items():
         center = (x_cm / 100, y_cm / 100, 0.0)
@@ -93,18 +100,22 @@ UPSIDE_DOWN_CAMERAS = {'side'}
 
 
 def intrinsics_path(name):
+    """Return the path of a camera's saved intrinsics file."""
     return os.path.join(DATA_DIR, f'intrinsics_{name}.json')
 
 
 def table_to_model_3d(table_x, table_y, table_z):
+    """Convert a table-frame point to the robot (model) frame."""
     model_x, model_y = tc.table_to_model(table_x, table_y)
     return model_x, model_y, table_z + TABLE_Z_IN_MODEL
 
 
 class TimedCamera:
+    """Reads a camera on a background thread and timestamps each frame at capture."""
+
     def __init__(self, src, size=None, fps=None, delay_s=0.0):
         self.cap = cv2.VideoCapture(int(src) if str(src).isdigit() else src)
-        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # no queue, so reads are always the newest frame
         if size is not None:
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
             self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
@@ -118,11 +129,15 @@ class TimedCamera:
         self.running = True
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
+        # wait for the first frame so callers never get None
         while self.frame is None:
             time.sleep(0.01)
 
     def _run(self):
+        """Grab frames forever, stamping each with the grab time minus the camera delay."""
         while self.running:
+            # stamp at grab, before decoding, so decode time doesn't count as lag.
+            # delay_s backs out transport lag the camera adds before we ever see the frame (droidcam)
             self.cap.grab()
             t = time.monotonic() - self.delay_s
             ok, frame = self.cap.retrieve()
@@ -133,10 +148,12 @@ class TimedCamera:
                     self.count += 1
 
     def read(self):
+        """Return the newest (frame, timestamp, frame count)."""
         with self.lock:
             return self.frame, self.t, self.count
 
     def close(self):
+        """Stop the capture thread and release the camera."""
         self.running = False
         self.thread.join(timeout=2.0)
         self.cap.release()
@@ -149,6 +166,7 @@ _tag_detector = cv2.aruco.ArucoDetector(
 
 
 def detect_tags(frame):
+    """Return {tag id: 4 corner pixels} for every AprilTag in a frame."""
     corners, ids, _ = _tag_detector.detectMarkers(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
     found = {}
     if ids is not None:
@@ -158,9 +176,11 @@ def detect_tags(frame):
 
 
 def tag_corners_table(tag_id):
+    """Return a tag's 4 corners in the table frame, in detection order."""
     center, top, facing = (np.array(v) for v in TAG_LAYOUT_3D[tag_id])
     right = np.cross(top, facing)
     half = TAG_SIZE / 2
+    # same corner order aruco reports, top-left then clockwise
     return np.array([
         center + half * (-right + top),
         center + half * (right + top),
@@ -170,24 +190,31 @@ def tag_corners_table(tag_id):
 
 
 def load_intrinsics(name):
+    """Return a camera's saved (K, dist, image size)."""
     with open(intrinsics_path(name)) as f:
         data = json.load(f)
     return np.array(data['K']), np.array(data['dist']), tuple(data['image_size'])
 
 
 def camera_pose_from_tags(corners_by_id, K, dist):
+    """Solve the camera pose from tag corners.
+
+    Returns (R, t, rms_px, ids used, rms_px per tag), or None if no known tags were seen.
+    """
     ids_used = sorted(tag_id for tag_id in corners_by_id if tag_id in TAG_LAYOUT_3D)
     if not ids_used:
         return None
     table_points = np.concatenate([tag_corners_table(tag_id) for tag_id in ids_used])
     image_points = np.concatenate([corners_by_id[tag_id] for tag_id in ids_used]).astype(np.float64)
 
+    # sqpnp for a solid first guess, then LM to polish it
     _, rvec, tvec = cv2.solvePnP(table_points, image_points, K, dist, flags=cv2.SOLVEPNP_SQPNP)
     rvec, tvec = cv2.solvePnPRefineLM(table_points, image_points, K, dist, rvec, tvec)
 
     projected, _ = cv2.projectPoints(table_points, rvec, tvec, K, dist)
     squared_errors = np.sum((projected.reshape(-1, 2) - image_points) ** 2, axis=1)
     rms_px = float(np.sqrt(np.mean(squared_errors)))
+    # per-tag error points at a tag whose measured position is off
     errors_per_tag = squared_errors.reshape(len(ids_used), 4)
     rms_px_by_tag = {tag_id: float(np.sqrt(np.mean(errors)))
                      for tag_id, errors in zip(ids_used, errors_per_tag)}
@@ -196,10 +223,14 @@ def camera_pose_from_tags(corners_by_id, K, dist):
 
 
 def camera_position_table(R, t):
+    """Return the camera's position in the table frame."""
     return -R.T @ t
 
 
 def live_camera_pose(cam, K, dist, n_frames, win, allowed_ids, flip):
+    """Average tag corners over several live frames and solve the camera pose."""
+    # averaging over frames smooths out corner jitter.
+    # tags we know but aren't solving w/ get averaged too, so they can cross-check the result
     corner_sums = {}
     corner_counts = {}
     frames_used = 0
@@ -235,6 +266,7 @@ def live_camera_pose(cam, K, dist, n_frames, win, allowed_ids, flip):
 
 
 def save_camera_pose(name, K, dist, R, t, rms_px, ids_used):
+    """Save a camera's intrinsics and pose to data/cameras_3d.json."""
     cameras = {}
     if os.path.exists(CAMERAS_PATH):
         with open(CAMERAS_PATH) as f:
@@ -254,12 +286,14 @@ def save_camera_pose(name, K, dist, R, t, rms_px, ids_used):
 
 
 def load_camera(name):
+    """Return a camera's saved K, dist, R and t."""
     with open(CAMERAS_PATH) as f:
         saved = json.load(f)[name]
     return {key: np.array(saved[key]) for key in ('K', 'dist', 'R', 't')}
 
 
 def main():
+    """Solve and save one camera's pose from the tags it sees."""
     p = argparse.ArgumentParser()
     p.add_argument('--cam', required=True, help='camera index or stream url')
     p.add_argument('--name', required=True, help='camera name (e.g. top or side)')
@@ -285,7 +319,7 @@ def main():
 
     print('looking for tags ...')
     (R, t, rms_px, ids_used, rms_px_by_tag), unused_tags = live_camera_pose(cam, K, dist, 30, win,
-                                                                           TAG_GROUPS[tag_group], flip)
+                                                                            TAG_GROUPS[tag_group], flip)
     position = camera_position_table(R, t)
     print(f'tags used: {ids_used}')
     print(f'reprojection error: {rms_px:.2f} px')
@@ -317,6 +351,7 @@ def main():
 # generated by an llm
 
 def cross_check_tags(R, t, K, dist, corners_by_id):
+    """Return each tag's reprojection error (px), including tags not used in the solve."""
     rvec, _ = cv2.Rodrigues(R)
     errors = {}
     for tag_id, detected in corners_by_id.items():
@@ -326,6 +361,7 @@ def cross_check_tags(R, t, K, dist, corners_by_id):
 
 
 def show_frame(win, vis, flip, status, tag_labels=()):
+    """Show a frame with tag labels and a status line, rotated if the camera is upside down."""
     if flip:
         vis = cv2.rotate(vis, cv2.ROTATE_180)
     height, width = vis.shape[:2]
@@ -338,6 +374,7 @@ def show_frame(win, vis, flip, status, tag_labels=()):
 
 
 def axes_anchor_table(R, t, K, image_size, ids):
+    """Return where to draw the table axes: the origin if in view, else the tags' center."""
     origin_in_camera = t
     if origin_in_camera[2] > 0:
         u, v, w = K @ origin_in_camera
@@ -347,6 +384,7 @@ def axes_anchor_table(R, t, K, image_size, ids):
 
 
 def draw_reprojection(img, R, t, K, dist, ids):
+    """Draw the solved tag corners and table axes over the image."""
     rvec, _ = cv2.Rodrigues(R)
     for tag_id in ids:
         projected, _ = cv2.projectPoints(tag_corners_table(tag_id), rvec, t, K, dist)

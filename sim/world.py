@@ -1,3 +1,8 @@
+"""The simulated room.
+
+MuJoCo physics, rendered camera frames shared with the laptop code, the fake arm and the Pi process,
+and throw tracking.
+"""
 import math
 import multiprocessing
 import pickle
@@ -30,6 +35,8 @@ BLOCK_ZONE_DEPTH = 0.06       # m behind the plane a touch still counts: about a
 # frames across processes
 
 class SharedFrame:
+    """One camera's newest frame in shared memory, readable from another process."""
+
     def __init__(self, image_size, lock, name=None):
         width, height = image_size
         frame_shape = (height, width, 3)
@@ -43,14 +50,17 @@ class SharedFrame:
         self.lock = lock
 
     def handle(self):
+        """Return what another process needs to open this shared frame."""
         return self.image_size, self.memory.name, self.lock
 
     def write(self, frame, arrival):
+        """Store a new frame and its arrival time."""
         with self.lock:
             self.frame[:] = frame
             self.header[:] = (arrival, self.header[1] + 1)
 
     def newest(self, known_number):
+        """Return (frame, arrival time, number) if newer than known_number, else None."""
         with self.lock:
             if self.header[1] == known_number:
                 return None
@@ -58,6 +68,8 @@ class SharedFrame:
 
 
 class SimCamera:
+    """Drop-in for TimedCamera that reads simulated frames."""
+
     def __init__(self, frame_handle, told_delay_s):
         image_size, memory_name, lock = frame_handle
         self.shared = SharedFrame(image_size, lock, name=memory_name)
@@ -67,6 +79,7 @@ class SimCamera:
             time.sleep(0.005)
 
     def read(self):
+        """Return the newest (frame, timestamp minus the told delay, frame number)."""
         newer = self.shared.newest(self.newest[2])
         if newer is not None:
             frame, arrival, number = newer
@@ -74,12 +87,15 @@ class SimCamera:
         return self.newest
 
     def close(self):
+        """Close the shared memory."""
         self.shared.memory.close()
 
 
 # the physics process
 
 class SimWorld:
+    """Steps MuJoCo, renders the cameras and tracks the throw, all in the physics process."""
+
     def __init__(self, settings, motion, shared_frames):
         self.model = load_scene()
         self.model.vis.quality.offsamples = LIVE_ANTIALIAS_SAMPLES
@@ -120,6 +136,7 @@ class SimWorld:
         self._park_ball()
 
     def _is_arm_body(self, body):
+        """Return whether a body belongs to the arm."""
         arm_base = self.model.body('arm_base').id
         while body != 0:
             if body == arm_base:
@@ -128,6 +145,7 @@ class SimWorld:
         return False
 
     def run(self, clock, stop):
+        """Step physics to keep up with the sim clock until told to stop."""
         self.clock = clock
         while not stop.is_set():
             clock_target = clock.now()
@@ -138,6 +156,7 @@ class SimWorld:
                 self._step()
 
     def _step(self):
+        """Advance physics by one step and handle whatever is due (throw, captures, recording)."""
         now = self.data.time
 
         # 1. arm follows the servo plan (kinematic: angles and speeds set directly)
@@ -146,6 +165,7 @@ class SimWorld:
         self.data.qvel[self.arm_qvel] = urdf_angles_from_dh(dh_speeds)
 
         # 2. air drag on the ball, then one physics step
+        # mujoco has no air, so drag goes on as an external force by hand
         ball_velocity = self.data.qvel[self.ball_qvel:self.ball_qvel + 3]
         self.data.xfrc_applied[self.ball_body, :3] = drag_force(ball_velocity)
         mujoco.mj_step(self.model, self.data)
@@ -161,6 +181,7 @@ class SimWorld:
             if self.data.time >= self.next_capture[name]:
                 self._capture(name)
                 self.next_capture[name] += 1.0 / FPS
+            # frames get held back by each cam's delay, like the real usb/droidcam lag
             in_flight = self.in_flight[name]
             while in_flight and in_flight[0][0] <= self.data.time:
                 arrival, frame = in_flight.popleft()
@@ -173,6 +194,7 @@ class SimWorld:
             self.next_record_time += 1.0 / RECORD_HZ
 
     def _capture(self, name):
+        """Render a camera frame now and queue it to arrive after that camera's delay."""
         renderer = self.renderers[name]
         renderer.update_scene(self.data, name)
         self.in_flight[name].append((self.data.time + DELAY_S[name], renderer.render()[:, :, ::-1]))
@@ -181,11 +203,13 @@ class SimWorld:
     # throws
 
     def _park_ball(self):
+        """Move the ball out of every camera's view and stop it."""
         self.data.qpos[self.ball_qpos:self.ball_qpos + 3] = BALL_PARKED_POS
         self.data.qpos[self.ball_qpos + 3:self.ball_qpos + 7] = (1, 0, 0, 0)
         self.data.qvel[self.ball_qvel:self.ball_qvel + 6] = 0
 
     def _launch_throw(self):
+        """Launch the planned throw and start tracking it."""
         throw = self.planned_throw
         self.data.qpos[self.ball_qpos:self.ball_qpos + 3] = throw['start_table']
         self.data.qvel[self.ball_qvel:self.ball_qvel + 3] = throw['velocity_table']
@@ -199,6 +223,7 @@ class SimWorld:
               f'{throw["flight_time_to_plane"]:.2f} s to the plane', flush=True)
 
     def _track_throw(self):
+        """Check the active throw for a block, a block-plane crossing, or its end."""
         throw = self.active_throw
         now = self.data.time
         ball = np.array(flight_test.table_to_fitter(self.data.qpos[self.ball_qpos:self.ball_qpos + 3]))
@@ -236,21 +261,25 @@ class SimWorld:
             self.active_throw = None
 
     def all_throws_done(self):
+        """Return whether every throw has finished, plus a second for the arm to reset."""
         # the extra second lets flight_test send the arm back to its ready pose on camera
         return bool(self.throws) and self.active_throw is None and self.data.time > self.throws[0]['t_done'] + 1.0
 
 
 def throw_report(throw):
+    """Return a one-line summary of a finished throw."""
     crossing = throw['crossing']
     if crossing is None:
         return ('[sim] throw: BLOCKED before reaching the plane' if throw['blocked']
                 else '[sim] throw: never reached the plane')
     return (f'[sim] throw: {"BLOCKED" if throw["blocked"] else "missed"} | crossed y {crossing["y"]:+.3f} '
             f'z {crossing["z"]:.3f} | gripper {100 * crossing["gripper_miss"]:.1f} cm away | arm last told '
-            f'y {crossing["commanded_y"]:+.3f} z {crossing["commanded_z"]:.3f}, {crossing["command_lead_s"]:.2f} s before')
+            f'y {crossing["commanded_y"]:+.3f} z {crossing["commanded_z"]:.3f}, '
+            f'{crossing["command_lead_s"]:.2f} s before')
 
 
 def run_physics(settings, motion, frame_handles, shared_t0, sim_ready, all_done, stop, recording_path):
+    """Build the world, start the clock and run physics until stopped (physics process entry point)."""
     shared_frames = {name: SharedFrame(image_size, lock, name=memory_name)
                      for name, (image_size, memory_name, lock) in frame_handles.items()}
     setup3d.CAMERAS_PATH = settings['cameras_path']
@@ -281,6 +310,8 @@ def run_physics(settings, motion, frame_handles, shared_t0, sim_ready, all_done,
 # starting it all from the main process
 
 class SimHandle:
+    """Starts the physics and Pi processes and hands simulated cameras to the laptop code."""
+
     def __init__(self, settings, recording_path):
         context = multiprocessing.get_context('spawn')
 
@@ -288,7 +319,8 @@ class SimHandle:
         self.motion = SharedServoMotion(np.radians(HOME_ANGLES_DEG), context)
 
         # 2. shared camera frames, clock and flags
-        self.shared_frames = {name: SharedFrame(setup3d.load_intrinsics(name)[2], context.Lock()) for name in CAMERA_NAMES}
+        self.shared_frames = {name: SharedFrame(setup3d.load_intrinsics(
+            name)[2], context.Lock()) for name in CAMERA_NAMES}
         self.shared_t0 = context.Value('d', 0.0)
         self.sim_ready, self.pi_ready = context.Event(), context.Event()
         self.all_done, self.stop = context.Event(), context.Event()
@@ -296,7 +328,8 @@ class SimHandle:
         # 3. the room and the Pi
         frame_handles = {name: shared.handle() for name, shared in self.shared_frames.items()}
         self.physics = context.Process(target=run_physics, daemon=True, args=(
-            settings, self.motion, frame_handles, self.shared_t0, self.sim_ready, self.all_done, self.stop, recording_path))
+            settings, self.motion, frame_handles, self.shared_t0, self.sim_ready, self.all_done, self.stop,
+            recording_path))
         self.pi = context.Process(target=run_pi, daemon=True, args=(
             self.motion, self.shared_t0, self.sim_ready, self.pi_ready, settings))
         self.physics.start()
@@ -306,9 +339,11 @@ class SimHandle:
         self.clock = SimClock(self.shared_t0.value, settings['time_scale'])
 
     def camera(self, name, told_delay_s):
+        """Return a simulated camera for flight_test."""
         return SimCamera(self.shared_frames[name].handle(), told_delay_s)
 
     def shut_down(self):
+        """Stop both processes and free the shared frames."""
         self.stop.set()
         self.physics.join()
         self.pi.terminate()

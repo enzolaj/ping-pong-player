@@ -1,3 +1,9 @@
+"""Render a recorded simulated throw to video.
+
+The video is a panning hero view with the fit and arm target drawn in, plus both camera views as insets.
+
+Run: python3 sim/render.py [recording.pkl] (default: the newest recording)
+"""
 import argparse
 import glob
 import math
@@ -6,11 +12,11 @@ import pickle
 import subprocess
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import cv2
 import mujoco
 import numpy as np
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import sim  # sets up import paths
 import camera_setup_3d as setup3d
 import flight_test
@@ -41,6 +47,8 @@ PAN_DEG = 8.0   # total azimuth change over the clip
 # recording lookups
 
 class Replay:
+    """Looks up a recorded throw's state, fit and sent target at any time."""
+
     def __init__(self, recording):
         self.states = recording['states']
         self.fits = recording['fits']
@@ -50,6 +58,7 @@ class Replay:
         self.flight_args = recording['flight_args']
 
     def state_at(self, t):
+        """Return (ball position, ball orientation, arm angles) at time t, interpolated."""
         times = self.states[:, 0]
         i = int(np.clip(np.searchsorted(times, t), 1, len(times) - 1))
         fraction = np.clip((t - times[i - 1]) / (times[i] - times[i - 1]), 0.0, 1.0)
@@ -60,10 +69,12 @@ class Replay:
         return blended[1:4], before[4:8], blended[8:13]
 
     def ball_path(self, t_start, t_end):
+        """Return the ball positions recorded between two times."""
         rows = self.states[(self.states[:, 0] >= t_start) & (self.states[:, 0] <= t_end)]
         return list(rows[:, 1:4])
 
     def fit_at(self, t):
+        """Return the newest fit made by time t during this throw, or None."""
         newest = None
         for t_made, fit in self.fits:
             if t_made > t:
@@ -73,6 +84,7 @@ class Replay:
         return newest
 
     def target_at(self, t):
+        """Return the newest arm target sent by time t, or None."""
         newest = None
         for t_sent, target in self.sends:
             if t_sent > t:
@@ -82,10 +94,12 @@ class Replay:
 
 
 def fitter_point_to_table(point):
+    """Convert a fitter-frame point to the table frame as an array."""
     return np.array(flight_test.fitter_to_table(point))
 
 
 def plane_axes():
+    """Return the block plane's sideways and up directions in the table frame."""
     sideways = fitter_point_to_table((0, 1, 0)) - fitter_point_to_table((0, 0, 0))
     return sideways / np.linalg.norm(sideways), np.array([0.0, 0.0, 1.0])
 
@@ -93,32 +107,39 @@ def plane_axes():
 # lines and markers drawn into the scene
 
 def add_segment(scene, start, end, rgba):
+    """Add a flat-colored line segment to the scene."""
     geom = scene.geoms[scene.ngeom]
     mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).ravel(),
                         np.asarray(rgba, np.float32))
-    mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, LINE_RADIUS, np.asarray(start, float), np.asarray(end, float))
+    mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, LINE_RADIUS,
+                         np.asarray(start, float), np.asarray(end, float))
     geom.emission, geom.specular, geom.shininess = 0.6, 0.0, 0.0   # flat color, no shading
     geom.category = mujoco.mjtCatBit.mjCAT_DECOR
     scene.ngeom += 1
 
 
 def add_polyline(scene, points, rgba):
+    """Add a polyline through points to the scene."""
     for start, end in zip(points, points[1:]):
         add_segment(scene, start, end, rgba)
 
 
 def add_plus(scene, center, rgba):
+    """Add a plus marker on the block plane."""
     sideways, up = plane_axes()
     add_segment(scene, center - PLUS_HALF_LENGTH * sideways, center + PLUS_HALF_LENGTH * sideways, rgba)
     add_segment(scene, center - PLUS_HALF_LENGTH * up, center + PLUS_HALF_LENGTH * up, rgba)
 
 
 def add_plane_outline(scene, fwd, ymax, zmin, zmax):
-    corners = [fitter_point_to_table((fwd, y, z)) for y, z in ((-ymax, zmin), (ymax, zmin), (ymax, zmax), (-ymax, zmax))]
+    """Outline the arm's reach box on the block plane."""
+    corners = [fitter_point_to_table((fwd, y, z)) for y, z in (
+        (-ymax, zmin), (ymax, zmin), (ymax, zmax), (-ymax, zmax))]
     add_polyline(scene, corners + corners[:1], PLANE_OUTLINE_RGBA)
 
 
 def add_prediction(scene, fit, fwd, t_now):
+    """Draw the fit's predicted path from now to the block plane and mark the crossing."""
     if fit is None or not all(f'{axis}0' in fit for axis in 'xyz'):
         return
     t_cross, y_hit, z_hit = predict_plane_crossing(fit, fwd)
@@ -132,6 +153,8 @@ def add_prediction(scene, fit, fwd, t_now):
 # frames
 
 class ThrowRenderer:
+    """Renders one recorded throw frame by frame."""
+
     def __init__(self, replay, label=None):
         self.replay = replay
         self.capture_offset_s = {'top': 0.0, 'side': SIDE_OFFSET_S}   # sim/world.py's capture schedule
@@ -157,6 +180,7 @@ class ThrowRenderer:
         self.start_azimuth = math.degrees(math.atan2(-offset[1], -offset[0]))
 
     def set_state(self, t):
+        """Pose the ball and arm as they were at time t."""
         ball_position, ball_quat, dh_angles = self.replay.state_at(t)
         self.data.qpos[self.ball_qpos:self.ball_qpos + 3] = ball_position
         self.data.qpos[self.ball_qpos + 3:self.ball_qpos + 7] = ball_quat
@@ -164,12 +188,14 @@ class ThrowRenderer:
         mujoco.mj_forward(self.model, self.data)
 
     def last_capture(self, name, t):
+        """Return the time and number (counted from launch) of a camera's last frame by t."""
         offset, t_launch = self.capture_offset_s[name], self.replay.throw['t_launch']
         frame_index = math.floor((t - offset) * CAMERA_FPS)
         first_after_launch = math.ceil((t_launch - offset) * CAMERA_FPS)
         return offset + frame_index / CAMERA_FPS, frame_index - first_after_launch
 
     def frame(self, t, progress):
+        """Return the composed video frame at time t; progress (0 to 1) sets the camera pan."""
         self.set_state(t)
 
         # 1. hero view with the lines and markers
@@ -195,7 +221,8 @@ class ThrowRenderer:
             view = cv2.cvtColor(renderer.render(), cv2.COLOR_RGB2BGR)
             if name == 'side':
                 view = cv2.rotate(view, cv2.ROTATE_180)
-            view = cv2.resize(view, (INSET_WIDTH, INSET_WIDTH * view.shape[0] // view.shape[1]), interpolation=cv2.INTER_AREA)
+            view = cv2.resize(view, (INSET_WIDTH, INSET_WIDTH *
+                              view.shape[0] // view.shape[1]), interpolation=cv2.INTER_AREA)
             stamp_frame(view, t_capture - self.replay.throw['t_launch'], frame_number)
             paste_inset(image, view, corner, label)
         if self.label:
@@ -204,11 +231,13 @@ class ThrowRenderer:
 
 
 def stamp_frame(view, t_since_release, frame_number):
+    """Write the time since release and frame number on a camera inset."""
     text = f'{t_since_release:.3f} s   frame {frame_number}'   # negative before the release
     cv2.putText(view, text, (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (70, 70, 70), 1, cv2.LINE_AA)
 
 
 def paste_inset(image, view, corner, label):
+    """Paste a camera view into a bottom corner of the image with a label under it."""
     margin, label_room = 32, 26   # the label sits under the inset, clear of anything in the scene
     h, w = view.shape[:2]
     y = HEIGHT - h - margin - label_room
@@ -219,6 +248,7 @@ def paste_inset(image, view, corner, label):
 
 
 def open_video(path):
+    """Start an ffmpeg process that encodes raw frames written to its stdin."""
     return subprocess.Popen(
         ['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{WIDTH}x{HEIGHT}',
          '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p',
@@ -226,6 +256,7 @@ def open_video(path):
 
 
 def main():
+    """Render a recording to an mp4, or a single still with --still."""
     p = argparse.ArgumentParser()
     p.add_argument('recording', nargs='?', default=None)
     p.add_argument('--slowmo', type=float, default=4.0)
@@ -236,7 +267,8 @@ def main():
     p.add_argument('--out', default=None)
     args = p.parse_args()
 
-    path = args.recording or max(glob.glob(os.path.join(sim.REPO_DIR, 'data', 'sim_runs', 'sim_*.pkl')), key=os.path.getmtime)
+    path = args.recording or max(glob.glob(os.path.join(
+        sim.REPO_DIR, 'data', 'sim_runs', 'sim_*.pkl')), key=os.path.getmtime)
     with open(path, 'rb') as f:
         recording = pickle.load(f)
     setup3d.CAMERAS_PATH = recording['cameras_path']
@@ -251,7 +283,8 @@ def main():
         return
 
     t_start = throw['t_launch'] - args.before
-    t_end = (throw['crossing']['t'] if throw['crossing'] else throw['t_launch'] + throw['flight_time_to_plane']) + args.after
+    t_end = (throw['crossing']['t'] if throw['crossing']
+             else throw['t_launch'] + throw['flight_time_to_plane']) + args.after
     times = np.arange(t_start, t_end, 1.0 / (FPS * args.slowmo))
     out = args.out or path.replace('.pkl', '.mp4')
     video = open_video(out)

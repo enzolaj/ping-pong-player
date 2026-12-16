@@ -74,7 +74,7 @@ def robot_zone(cam, H, fwd):
 
 
 def open_log():
-    """New csv in data/block_runs/ named after start time. Returns (writer, path)."""
+    """Open a new csv in data/block_runs/ named after the start time. Returns (writer, path)."""
     # DictWriter so rows fill in by column name, missing ones left blank
     os.makedirs(LOG_DIR, exist_ok=True)
     path = os.path.join(LOG_DIR, time.strftime('run_%Y%m%d_%H%M%S.csv'))
@@ -94,12 +94,13 @@ class Arm:
         self.go(ready, time.monotonic())
 
     def go(self, target, now):
-        """Sends (x, y, z) model frame target, remembers what got sent and when."""
+        """Send an (x, y, z) model frame target, remembering what got sent and when."""
         self.pi.send(*target)
         self.target = target
         self.t_sent = now
 
     def at_ready(self):
+        """Return whether the last target was the ready pose."""
         # so arm only gets sent home once after ball disappears
         return self.target == self.ready
 
@@ -119,7 +120,7 @@ def predict(fitter, fwd, min_points):
 # main loop
 
 def main():
-    """Sets everything up, then tracks ball and moves arm every frame until q."""
+    """Set everything up, then track the ball and move the arm every frame until q."""
     args = parse_args()
     hsv_lo, hsv_hi = tuple(args.hsv[:3]), tuple(args.hsv[3:])
 

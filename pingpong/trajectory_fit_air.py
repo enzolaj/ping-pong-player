@@ -1,7 +1,7 @@
 """Fits midair ball's path on table.
 
-Constant accel on each axis (friction slows it pretty steadily), fit to last fraction of a
-second of detections. Times measured from newest detection, so fitted start values = where
+Each axis gets a fixed accel (gravity on z, speed-based drag on x, none on y) and is fit to the last
+fraction of a second of detections. Times measured from newest detection, so fitted start values = where
 ball is right now and how fast it's going.
 """
 
@@ -95,8 +95,9 @@ def predict_plane_crossing(flight_fit, x_line):
         return None, None, None
 
     if abs(accel) < 0.0001:
-        dt = -gap / velocity
+        dt = -gap / velocity  # basically no accel, so just distance / speed
     else:
+        # quadratic formula, then keep the soonest root that's still in the future
         discriminant = velocity * velocity - 2.0 * accel * gap
         if discriminant < 0.0:
             return None, None, None
@@ -165,8 +166,11 @@ class FlightFitter:
         self.last_fit = None
 
     def reset_for_bounce(self):
-        """Flush pre-bounce x and z samples while keeping y so the side camera doesn't lose
-        its sideways reference while rebuilding the post-bounce arc."""
+        """Flush pre-bounce x and z samples but keep y.
+
+        Keeping y means the side camera doesn't lose its sideways reference while the post-bounce
+        arc is rebuilt.
+        """
         self.samples['x'] = []
         self.samples['z'] = []
         self.outliers_in_a_row = 0
@@ -200,8 +204,10 @@ class FlightFitter:
         return axis_value_at(self.last_fit, 'y', t)
 
     def _bounce_detected(self, t, z):
-        """True if the ball was falling and either reached table height (+ radius + margin) or
-        came back up: a sample more than outlier_dist above where the falling fit puts it.
+        """Return whether the ball was falling and has just bounced.
+
+        A bounce is the ball reaching table height (+ radius + margin), or coming back up: a sample
+        more than outlier_dist above where the falling fit puts it.
 
         The camera rarely catches the ball at the floor itself: falling at ~3.6 m/s it moves
         ~6 cm between 60 fps frames, and run 22:33's lowest logged heights at four bounces were
@@ -210,6 +216,7 @@ class FlightFitter:
         """
         if self.last_fit is None or 'vz' not in self.last_fit:
             return False
+        # only count it while falling, a rising ball near the table is just the release
         vz_now = self.last_fit['vz'] - GRAVITY * (t - self.last_fit['z_t0'])
         hit_table = z <= self.table_z + self.ball_radius + self.bounce_margin
         came_back_up = z - axis_value_at(self.last_fit, 'z', t) > self.outlier_dist
@@ -253,8 +260,10 @@ class FlightFitter:
         return status
 
     def _far_from_prediction(self, t, values):
-        """True if this sample is more than outlier_dist from where the fit says it should be,
-        counting only the axes that are fit."""
+        """Return whether this sample is more than outlier_dist from where the fit says it should be.
+
+        Only the axes that are already fit are compared.
+        """
         squared_distance = 0.0
         for axis, value in values.items():
             predicted = axis_value_at(self.last_fit, axis, t)
@@ -288,6 +297,7 @@ class FlightFitter:
                 accel = -DRAG_PER_M * line_velocity * abs(line_velocity)
                 position, velocity, sum_sq_error = fit_axis_known_accel(times_from_newest, positions, accel)
             else:
+                # nothing pushes the ball sideways, so y is just a line
                 position, velocity, accel, sum_sq_error = fit_axis(times_from_newest, positions, use_accel=False)
             result.update({f'{axis}_t0': t0, f'{axis}0': position, f'v{axis}': velocity,
                            f'a{axis}': accel, f'{axis}_n': n,

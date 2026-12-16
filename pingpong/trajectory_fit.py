@@ -114,6 +114,7 @@ class TrajectoryFitter:
         self.reset()
 
     def reset(self):
+        """Forget the current roll so the next detection starts a fresh track."""
         # forget current roll, next detection starts fresh track
         self.times = []
         self.xs = []
@@ -143,11 +144,13 @@ class TrajectoryFitter:
         return status
 
     def _far_from_prediction(self, t, x, y):
+        """Return whether a detection is farther than outlier_dist from the last fit."""
         # compare new detection to where last fit said ball would be by now
         predicted_x, predicted_y = predicted_xy(self.last_fit, t)
         return math.hypot(x - predicted_x, y - predicted_y) > self.outlier_dist
 
     def _add(self, t, x, y):
+        """Add a detection and drop ones outside the window."""
         self.times.append(t)
         self.xs.append(x)
         self.ys.append(y)

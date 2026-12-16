@@ -25,10 +25,12 @@ PATH_HZ = 120
 
 
 def inside_reach(run):
+    """Return whether a throw was aimed inside the arm's reach box."""
     return abs(run['cross_y']) <= REACH_Y + 1e-9 and REACH_Z[0] <= run['cross_z'] <= REACH_Z[1] + 1e-9
 
 
 def success_rate(runs):
+    """Return the percentage of throws blocked (nan if there are none)."""
     return 100 * np.mean([r['blocked'] for r in runs]) if runs else float('nan')
 
 
@@ -42,12 +44,15 @@ def flight_part(run):
 
 
 def on_coarse_grid(run, data):
+    """Return whether a throw was aimed at a point of the coarse grid shared by all conditions."""
     return np.isclose(data['coarse_y'], run['cross_y']).any() and np.isclose(data['coarse_z'], run['cross_z']).any()
 
 
 def plane_grid(ax, runs, cross_y, cross_z, label_miss=True):
-    """Block plane as a grid of cells, one per crossing point: green blocked, red with an x missed.
-    Cell size follows the runs' own grid; axis limits follow the full grid so all panels line up."""
+    """Draw the block plane as a grid of cells, one per crossing point: green blocked, red with an x missed.
+
+    Cell size follows the runs' own grid; axis limits follow the full grid so all panels line up.
+    """
     step_y = np.diff(sorted({r['cross_y'] for r in runs}))[0]
     step_z = np.diff(sorted({r['cross_z'] for r in runs}))[0]
     full_step_y, full_step_z = np.diff(cross_y)[0], np.diff(cross_z)[0]
@@ -73,6 +78,7 @@ def plane_grid(ax, runs, cross_y, cross_z, label_miss=True):
 
 
 def rate_title(runs):
+    """Return "blocked/total blocked inside reach" for a set of throws."""
     inside = [r for r in runs if inside_reach(r)]
     return f'{sum(r["blocked"] for r in inside)}/{len(inside)} blocked inside reach'
 
@@ -133,7 +139,8 @@ def grids(data):
     for ax, condition in zip(axes.flat, conditions):
         runs = [r for r in data['runs'] if r['condition'] == condition]
         plane_grid(ax, runs, data['cross_y'], data['cross_z'], label_miss=False)
-        ax.set_title(f'{condition}\n{rate_title([r for r in runs if on_coarse_grid(r, data)])}', loc='left', fontsize=11)
+        ax.set_title(
+            f'{condition}\n{rate_title([r for r in runs if on_coarse_grid(r, data)])}', loc='left', fontsize=11)
         ax.tick_params(labelsize=8)
     for ax in axes.flat[len(conditions):]:
         ax.set_visible(False)
@@ -142,7 +149,8 @@ def grids(data):
     for ax in axes[-1]:
         ax.set_xlabel('sideways y (m)')
     fig.suptitle('Blocked (green) vs missed (red, x) per throw condition\n'
-                 'dashed box = reach; rates on the shared 4 x 4 grid so conditions compare fairly', x=0.01, ha='left', fontweight='bold', color=INK, fontsize=13)
+                 'dashed box = reach; rates on the shared 4 x 4 grid so conditions compare fairly',
+                 x=0.01, ha='left', fontweight='bold', color=INK, fontsize=13)
     fig.tight_layout()
     save(fig, 'SimEvalGrids')
 
@@ -179,6 +187,7 @@ def side_views(data):
 
 
 def condition_summary(data):
+    """Return one summary row per condition: settings, block rate and gripper miss."""
     rows = []
     for condition, changes in data['conditions'].items():
         runs = [r for r in data['runs'] if r['condition'] == condition and on_coarse_grid(r, data)]
@@ -210,8 +219,12 @@ def rates(data):
 
     fig, axes = plt.subplots(1, 3, figsize=(13, 4.4), sharey=True, gridspec_kw={'width_ratios': [2.2, 1.6, 1.1]})
     panels = (
-        (axes[0], by_flight_time, lambda r: f'{r["flight_time"]:.2f} s\n{(data["release_x"] - BLOCK_PLANE_X) / r["flight_time"]:.1f} m/s forward', 'flight time to plane\n(average forward speed)'),
-        (axes[1], by_release, lambda r: f'{r["release_z"]:.2f} m\napex {r["apex"]:.2f}', 'release height\n(apex of the arc)'),
+        (axes[0], by_flight_time,
+         lambda r: (f'{r["flight_time"]:.2f} s\n'
+                    f'{(data["release_x"] - BLOCK_PLANE_X) / r["flight_time"]:.1f} m/s forward'),
+         'flight time to plane\n(average forward speed)'),
+        (axes[1], by_release, lambda r: f'{r["release_z"]:.2f} m\napex {r["apex"]:.2f}',
+         'release height\n(apex of the arc)'),
         (axes[2], by_delay, lambda r: 'corrected' if r['told_delay'] > 0 else 'none', 'overhead delay correction'),
     )
     for ax, rows, tick, xlabel in panels:
@@ -236,14 +249,17 @@ def rates(data):
 
 
 def write_summary(data, path):
+    """Write the summary table as Markdown."""
     rows = condition_summary(data)
     lines = ['# Simulator evaluation summary', '',
              f'{len(data["runs"])} simulated throws, release {data["release_x"]} m in front of the arm, '
              f'time scale {data["time_scale"]}. Reach box: y +-{REACH_Y} m, z {REACH_Z[0]}-{REACH_Z[1]} m.',
              'Every condition is compared on the same 4 x 4 grid of crossing points (12 inside reach); '
-             'baseline also ran a full 9 x 7 grid, rate: ' + rate_title([r for r in data['runs'] if r['condition'] == 'baseline']) + '.', '',
+             'baseline also ran a full 9 x 7 grid, rate: ' +
+             rate_title([r for r in data['runs'] if r['condition'] == 'baseline']) + '.', '',
              '| condition | flight (s) | release z (m) | told delay (s) | speed at plane (m/s) | apex (m) '
-             '| blocked inside reach | blocked overall | median gripper miss inside (cm) | first send after release (s) '
+             '| blocked inside reach | blocked overall | median gripper miss inside (cm) '
+             '| first send after release (s) '
              '| worst sim lag in flight (ms) |',
              '|---|---|---|---|---|---|---|---|---|---|---|']
     for r in rows:

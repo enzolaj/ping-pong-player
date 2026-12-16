@@ -35,6 +35,7 @@ plt.rcParams.update({
 
 
 def save(fig, name):
+    """Save a figure as a PNG in viz/figures/ and close it."""
     os.makedirs(OUT, exist_ok=True)
     fig.savefig(os.path.join(OUT, name + '.png'), dpi=200, facecolor='white')
     plt.close(fig)
@@ -81,11 +82,13 @@ def prediction_error():
     drag = [3.7, 1.6, 0.9, 0.5]
     fig, ax = plt.subplots(figsize=(8, 4.6))
     ax.axvspan(0.1, 0.3, color=ROBOT, alpha=0.15, lw=0)
-    ax.text(0.2, 7.1, 'arm has to start moving here\n(moves take 0.1–0.3 s)', ha='center', va='top', fontsize=10.5, color=INK)
+    ax.text(0.2, 7.1, 'arm has to start moving here\n(moves take 0.1–0.3 s)',
+            ha='center', va='top', fontsize=10.5, color=INK)
     ax.axhline(2.0, color=MUTED, lw=1.2, ls=':')
     ax.text(0.095, 2.1, 'ball radius (2 cm)', ha='left', va='bottom', fontsize=10, color=INK)
     for values, color, label in ((no_drag, REJECTED, 'no drag'), (drag, FIT, 'known drag, k = 0.15')):
-        ax.plot(centers, values, color=color, lw=2, marker='o', markersize=8, markeredgecolor='white', markeredgewidth=2)
+        ax.plot(centers, values, color=color, lw=2, marker='o',
+                markersize=8, markeredgecolor='white', markeredgewidth=2)
         for x, v in zip(centers, values):
             ax.annotate(f'{v:.1f}', (x, v), textcoords='offset points', xytext=(0, 9 if color == REJECTED else -16),
                         ha='center', fontsize=9.5, color=INK)
@@ -142,7 +145,7 @@ def delay_alignment(path='data/flight_runs/run_20261214_210106.csv', throw_start
 
 
 def setup_annotated(photo='docs/media/setup_table.jpg'):
-    """Setup photo with hand-placed (staged, approximate) block plane, throw arc, frame axes and callouts."""
+    """Draw the setup photo with hand-placed (staged, approximate) block plane, throw arc, frame axes and callouts."""
     image = plt.imread(os.path.join(REPO, photo))
     height, width = image.shape[:2]
     fig = plt.figure(figsize=(width / 150, height / 150))

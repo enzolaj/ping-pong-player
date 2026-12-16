@@ -1,6 +1,8 @@
-"""Figure B: the floor homography puts a lifted ball where its camera ray meets the floor; the error
-(red) is d h / (H - h), so it grows with height and with distance from under the camera.
-    ./export.sh homography_error.py HomographyError 2.0
+"""The floor homography misplaces a lifted ball (website Figure 6).
+
+It puts the ball where its camera ray meets the floor, so the error (red) is d h / (H - h) and grows with
+height and with distance from under the camera.
+./export.sh homography_error.py HomographyError 2.0
 """
 import numpy as np
 from manim import (DEGREES, Dot3D, Line, ThreeDScene, ValueTracker, VGroup, always_redraw, linear)
@@ -17,7 +19,7 @@ LIFT = 2.6                             # top of each lift (ball center height)
 
 
 def ball_position(clock):
-    """clock 0-1 lift near, 1-1.5 roll out, 1.5-2.5 lift far, 2.5-3 roll back (ends where it starts)."""
+    """Clock 0-1 lift near, 1-1.5 roll out, 1.5-2.5 lift far, 2.5-3 roll back (ends where it starts)."""
     def eased(u):
         return 0.5 - 0.5 * np.cos(np.pi * u)
 
@@ -33,15 +35,20 @@ def ball_position(clock):
 
 
 def floor_hit(ball):
-    """Where the ray from the camera through the ball's center reaches the floor plane the
-    homography was calibrated on (here: ball centers when rolling, z = BALL_RADIUS)."""
+    """Return where the camera ray through the ball's center reaches the homography's floor plane.
+
+    The homography was calibrated on ball centers when rolling, so that plane is z = BALL_RADIUS.
+    """
     lens = np.array(CAMERA['lens'], float)
     s = (lens[2] - BALL_RADIUS) / (lens[2] - ball[2])
     return lens + s * (ball - lens)
 
 
 class HomographyError(ThreeDScene):
+    """Manim scene for the homography error figure."""
+
     def construct(self):
+        """Animate the scene."""
         clock = ValueTracker(0.0)
         self.set_camera_orientation(phi=66 * DEGREES, theta=-112 * DEGREES, zoom=0.85,
                                     frame_center=(1.5, -1.0, 2.3))

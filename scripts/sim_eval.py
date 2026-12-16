@@ -1,5 +1,7 @@
-"""Evaluation sweep in the simulator: throw at a grid of crossing points on the block plane, under
-several throw conditions, and record which throws the arm blocked.
+"""Simulator sweep that records which throws the arm blocks.
+
+Throws at a grid of crossing points on the block plane, under several throw conditions, and records
+which throws the arm blocked.
 
 Each throw is one full sim_flight_test.py run (real flight_test + real Pi server, simulated cameras
 and arm), so the numbers include the real pipeline's latency. Results go to
@@ -55,15 +57,18 @@ CONDITIONS = {
 
 
 def parse_args():
+    """Read the sweep name, worker count, time scale and quick mode."""
     p = argparse.ArgumentParser()
     p.add_argument('--name', default=time.strftime('eval_%Y%m%d_%H%M%S'))
     p.add_argument('--workers', type=int, default=4)
-    p.add_argument('--time-scale', type=float, default=0.25)   # 4 sims at 0.5 fall 30-150 ms behind; 0.25 keeps it under 5 ms
+    # 4 sims at 0.5 fall 30-150 ms behind; 0.25 keeps it under 5 ms
+    p.add_argument('--time-scale', type=float, default=0.25)
     p.add_argument('--quick', action='store_true')
     return p.parse_args()
 
 
 def planned_runs(quick):
+    """Return every throw to simulate: each condition over its grid of crossing points."""
     conditions = {'baseline': {}} if quick else CONDITIONS
     runs = []
     for condition, changes in conditions.items():
@@ -82,6 +87,7 @@ def run_one(run, run_dir, pi_ip, time_scale):
     command = [sys.executable, SIM_SCRIPT, '--headless', '--time-scale', str(time_scale),
                '--pi-server', 'arm_server', '--pi-ip', pi_ip, '--out-dir', run_dir,
                '--throw', *map(str, throw), '--top-delay', str(run['told_delay'])]
+    # own process per throw, so the sim's module patching starts fresh every time
     output = subprocess.run(command, capture_output=True, text=True).stdout
     recording_path = next(line.split('recording: ')[1] for line in output.splitlines() if '[sim] recording:' in line)
     with open(os.path.join(sim.REPO_DIR, recording_path), 'rb') as f:
@@ -95,7 +101,8 @@ def run_one(run, run_dir, pi_ip, time_scale):
     sends_after_launch = [t for t, _ in recording['sends'] if t > thrown['t_launch']]
     crossing = thrown['crossing']
     lags = recording['capture_lags']
-    during_flight = (lags[:, 0] >= thrown['t_launch']) & (lags[:, 0] <= (crossing['t'] if crossing else thrown['t_done']))
+    during_flight = (lags[:, 0] >= thrown['t_launch']) & (
+        lags[:, 0] <= (crossing['t'] if crossing else thrown['t_done']))
     return {**run,
             'blocked': thrown['blocked'],
             'crossing': crossing,
@@ -110,6 +117,7 @@ def run_one(run, run_dir, pi_ip, time_scale):
 
 
 def main():
+    """Run all throws in parallel simulators and save the results."""
     args = parse_args()
     out_dir = os.path.join(EVAL_DIR, args.name)
     os.makedirs(out_dir, exist_ok=True)
@@ -137,9 +145,11 @@ def main():
 
 
 def save(out_dir, results, args):
+    """Save the results and sweep settings to results.pkl."""
     with open(os.path.join(out_dir, 'results.pkl'), 'wb') as f:
-        pickle.dump({'runs': results, 'cross_y': CROSS_Y, 'cross_z': CROSS_Z, 'coarse_y': COARSE_Y, 'coarse_z': COARSE_Z, 'baseline': BASELINE,
-                     'conditions': CONDITIONS, 'release_x': RELEASE_X, 'time_scale': args.time_scale}, f)
+        pickle.dump({'runs': results, 'cross_y': CROSS_Y, 'cross_z': CROSS_Z, 'coarse_y': COARSE_Y,
+                     'coarse_z': COARSE_Z, 'baseline': BASELINE, 'conditions': CONDITIONS,
+                     'release_x': RELEASE_X, 'time_scale': args.time_scale}, f)
     print('results:', os.path.relpath(os.path.join(out_dir, 'results.pkl'), sim.REPO_DIR))
 
 
