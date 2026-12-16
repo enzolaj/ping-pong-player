@@ -219,7 +219,12 @@ flowchart BT
     <!-- ============================================================================================ -->
     <h2 id="detection">3. Camera Detection</h2>
 
-    <p>To reduce processing time and keep detection focused on the ball&rsquo;s path, we framed ball tracking around a region of interest instead of scanning the entire camera frame each tick. We decide to ignore depth perception since our camera stays at a fixed distance and the ball&rsquo;s size does not change dramatically throughout the toss. To locate the ball in the pixel space, we convert the frames from BGR to HSV color space to isolate the ball&rsquo;s color range via thresholding, filter contours to ensure we&rsquo;re detecting the ball, and fit a circle enclosure to get the ball&rsquo;s center coordinates and pixel radius. Our tracking method relies on frame-to-frame motion in pixel coordinates, allowing us to anticipate where the ball is heading next. Since the ball moves between frames, centering the search box on its last known spot would cause processing delays with fast throws. Instead of chasing where the ball was, we add the vertical and horizontal pixel displacements \((du, dv)\) from the previous detection, projecting the search center forward and giving the box a head start along the ball&rsquo;s path. We then adjust how wide and tall the search box is around that predicted center using a half-size box value computed by multiplying the Euclidean pixel speed by a gain value. When the ball moves faster from frame to frame, small prediction errors from acceleration, gravity, or camera timing become larger in pixels, so expanding the search box gives extra margin so fast throws do not get clipped.</p>
+    <p>To reduce processing time and keep detection focused on the ball&rsquo;s path, we framed ball tracking around a region of interest instead of scanning the entire camera frame each tick. We decide to ignore depth perception since our camera stays at a fixed distance and the ball&rsquo;s size does not change dramatically throughout the toss. To locate the ball in the pixel space, we convert the frames from BGR to HSV color space to isolate the ball&rsquo;s color range via thresholding, filter contours to ensure we&rsquo;re detecting the ball, and fit a circle enclosure to get the ball&rsquo;s center coordinates and pixel radius. Our tracking method relies on frame-to-frame motion in pixel coordinates, allowing us to anticipate where the ball is heading next. Since the ball moves between frames, centering the search box on its last known spot would cause processing delays with fast throws. Instead of chasing where the ball was, we add the vertical and horizontal pixel displacements \((du, dv)\) from the previous detection, projecting the search center forward and giving the box a head start along the ball&rsquo;s path. We then adjust how wide and tall the search box is around that predicted center using a half-size box value computed by multiplying the Euclidean pixel speed by a gain value. When the ball moves faster from frame to frame, small prediction errors from acceleration, gravity, or camera timing become larger in pixels, so expanding the search box gives extra margin so fast throws do not get clipped (<a href="#fig-4">Figure 4</a>).</p>
+
+    <figure id="fig-4">
+      <video src="media/figures/BallDetection.mp4" autoplay loop muted playsinline controls poster="media/figures/BallDetection.png"></video>
+      <figcaption>Figure 4: A bouncing orange ball and its mask with an overlay of the detected ball and tracked region of interest. Note the region of interest stretching along the direction of motion.</figcaption>
+    </figure>
 
     <p>Once that predicted box is clamped to the slice&rsquo;s edges, we only run color masking, contour filtering, and circle fitting within that cropped slice. Running the detection only on this slice saves compute on every tick and prevents us from picking up other blobs that may be detected elsewhere in the frame.</p>
 
@@ -230,16 +235,16 @@ flowchart BT
     <!-- ============================================================================================ -->
     <h2 id="transforms">4. Frame Transforms</h2>
 
-    <p>Given the location of the ball in the pixel space of the frame, we want to be able to abstract that into our 3-D scene for our robot to intersect. Though, fundamentally, one failure of the camera as a sensor is the ambiguity it naturally has with depth. Given the pinhole model of a camera, it is clear that any pixel, which is representative of a ray of light that the camera observes, can only hold light spectral information; to this extent, if you move some ball along this perceived pixel ray, it would not provide any difference from the camera&rsquo;s perspective as it cannot extract distance (<a href="#fig-4">Figure 4</a>). In certain instances, people may use depth-cameras which rely on the principle of subtracting the two perspectives of a camera that are a known distance apart to see how those rays are warped, and consequently, extract depth information for each pixel value; however, given our prior experience and intuition from working with depth cameras, we did not think this would be a viable method to consistently know where our quickly-moving tiny ball would be in space as the ball would only be a few pixels in size and move across the camera&rsquo;s field of view so fast that variance in measurements would be a problem. With this, we adopted our two camera systems, as mentioned prior, and had to perform some geometric operations to stitch their views together (<a href="#fig-5">Figure 5</a>). <a href="#tab-1">Table 1</a> showcases each camera, its role, and certain specifications.</p>
-
-    <figure id="fig-4">
-      <video src="media/figures/OneRay.mp4" autoplay loop muted playsinline controls poster="media/figures/OneRay.png"></video>
-      <figcaption>Figure 4: A visual representation of how a single pixel cannot extract depth - as the ball moves around in the camera frame, its pixel location can change, but if it were to move along the ray itself, then no difference can be evaluated. The pixel itself is blown up for visual clarity, as a ball moving further away would appear smaller - though the center pixel would never move.</figcaption>
-    </figure>
+    <p>Given the location of the ball in the pixel space of the frame, we want to be able to abstract that into our 3-D scene for our robot to intersect. Though, fundamentally, one failure of the camera as a sensor is the ambiguity it naturally has with depth. Given the pinhole model of a camera, it is clear that any pixel, which is representative of a ray of light that the camera observes, can only hold light spectral information; to this extent, if you move some ball along this perceived pixel ray, it would not provide any difference from the camera&rsquo;s perspective as it cannot extract distance (<a href="#fig-5">Figure 5</a>). In certain instances, people may use depth-cameras which rely on the principle of subtracting the two perspectives of a camera that are a known distance apart to see how those rays are warped, and consequently, extract depth information for each pixel value; however, given our prior experience and intuition from working with depth cameras, we did not think this would be a viable method to consistently know where our quickly-moving tiny ball would be in space as the ball would only be a few pixels in size and move across the camera&rsquo;s field of view so fast that variance in measurements would be a problem. With this, we adopted our two camera systems, as mentioned prior, and had to perform some geometric operations to stitch their views together (<a href="#fig-6">Figure 6</a>). <a href="#tab-1">Table 1</a> showcases each camera, its role, and certain specifications.</p>
 
     <figure id="fig-5">
+      <video src="media/figures/OneRay.mp4" autoplay loop muted playsinline controls poster="media/figures/OneRay.png"></video>
+      <figcaption>Figure 5: A visual representation of how a single pixel cannot extract depth - as the ball moves around in the camera frame, its pixel location can change, but if it were to move along the ray itself, then no difference can be evaluated. The pixel itself is blown up for visual clarity, as a ball moving further away would appear smaller - though the center pixel would never move.</figcaption>
+    </figure>
+
+    <figure id="fig-6">
       <img src="media/camera_views.jpg" alt="The table with the overhead camera's view drawn as a pyramid from the ceiling rod and the side camera's view as an orange pyramid from the side">
-      <figcaption>Figure 5: An approximation of the top camera&rsquo;s field of view, highlighted in blue, drawn on top of the side camera&rsquo;s field of view, highlighted in orange.</figcaption>
+      <figcaption>Figure 6: An approximation of the top camera&rsquo;s field of view, highlighted in blue, drawn on top of the side camera&rsquo;s field of view, highlighted in orange.</figcaption>
     </figure>
 
     <p class="caption" id="tab-1">Table 1: Camera spec differences.</p>
@@ -262,11 +267,11 @@ flowchart BT
 \Delta = \frac{d\,h}{H - h} \tag{1}
 \]
     </div>
-    <p>This can be visually seen in <a href="#fig-6">Figure 6</a>.</p>
+    <p>This can be visually seen in <a href="#fig-7">Figure 7</a>.</p>
 
-    <figure id="fig-6">
+    <figure id="fig-7">
       <video src="media/figures/HomographyError.mp4" autoplay loop muted playsinline controls poster="media/figures/HomographyError.png"></video>
-      <figcaption>Figure 6: For the planar homography, the ball is accurately depicted in space by the camera as it rolls along the plane; however, as soon as it is lifted outside of that plane, it becomes inaccurate and error accumulates, similar to the ray problem mentioned before.</figcaption>
+      <figcaption>Figure 7: For the planar homography, the ball is accurately depicted in space by the camera as it rolls along the plane; however, as soon as it is lifted outside of that plane, it becomes inaccurate and error accumulates, similar to the ray problem mentioned before.</figcaption>
     </figure>
 
     <p>Then, to actually operate accurately in three dimensions, we can use OpenCV&rsquo;s <code>solvePnP</code> function. This involves both the camera intrinsics and camera extrinsics, which refer to identifying the distortion of the internal mechanics of the camera, or how we can try to create a more uniform mapping of pixels to space within the camera, and where the camera exists externally in space and in our reference frames. For the camera intrinsics, we captured 25 distinct checkerboard poses and employ the standard OpenCV function suite of <code>cv2.findChessboardCornersSB</code> and <code>cv2.calibrateCamera</code> to find our intrinsic matrix K and distortion vector d. For the camera extrinsics, we first created 8 AprilTags from the 36h11 family, printed them out, placed them on the tables, and manually recorded the distances between the tags such that we could map them in the x-y plane of the table frame, as well as constructing a cardboard wall for the side camera to observe, which was then mapped in the x-z plane of the table frame. With this information about each AprilTag&rsquo;s corners, we can call OpenCV&rsquo;s solvePnP function, <code>SOLVEPNP_SQPNP</code>, and then the Levenberg-Marquardt refinement via the function <code>solvePnPRefineLM</code>, to obtain the proper vectors</p>
@@ -289,11 +294,11 @@ s \begin{bmatrix} u \\ v \\ 1 \end{bmatrix} = K \begin{bmatrix} R & \mathbf{t} \
 \]
     </div>
 
-    <p>Beyond this, we transition to using the fitted trajectories for all of our ball as we accumulate more points and develop a more accurate representation of our ball&rsquo;s path in space (<a href="#fig-7">Figure 7</a>).</p>
+    <p>Beyond this, we transition to using the fitted trajectories for all of our ball as we accumulate more points and develop a more accurate representation of our ball&rsquo;s path in space (<a href="#fig-8">Figure 8</a>).</p>
 
-    <figure id="fig-7">
+    <figure id="fig-8">
       <video src="media/figures/FillIn.mp4" autoplay loop muted playsinline controls poster="media/figures/FillIn.png"></video>
-      <figcaption>Figure 7: Visual representation of the updated trajectory fitting that occurs when the two cameras pull their most recent frame and use the newly extracted ball position.</figcaption>
+      <figcaption>Figure 8: Visual representation of the updated trajectory fitting that occurs when the two cameras pull their most recent frame and use the newly extracted ball position.</figcaption>
     </figure>
 
     <!-- ============================================================================================ -->
@@ -310,16 +315,16 @@ x(t) = x_0 + v_x\,t + \tfrac{1}{2}\,a_x\,t^2 \tag{5}
 \]
     </div>
 
-    <p>We track three axes in a 0.5 s sliding detection window to accumulate a history of the ball&rsquo;s position: x along the length of the table, y along its width, and z perpendicular to it (<a href="#fig-9">Figure 9</a>). Each axis is fitted separately to the motion equation \(p(t) = p_0 + v t + \tfrac{1}{2} a t^2\) using a least squares fit, with times measured from the newest detection so the fitted \(p_0\) and \(v\) are where the ball is right now and how fast it is moving. Rather than letting the fit solve for acceleration, which is extremely noisy and sensitive to incorrect fitting, we can fix the acceleration based on physical principles. Along z, the acceleration is due to gravity, so its a constant \(-9.81\ \mathrm{m/s^2}\), so subtracting the known gravity term from each sample leaves a straight line to fit (<a href="#fig-8">Figure 8</a>). Along x, air resistance slows down the ball proportional to the ball&rsquo;s speed squared, \(a_x = -k\,v_x|v_x|\) with \(k = 0.15\ \mathrm{m^{-1}}\). Since this depends on the speed we&rsquo;re trying to find, we first fit a straight line to estimate the forward speed, calculate the drag from that speed, and then refit with that drag held fixed, just like gravity. When the ball&rsquo;s height reaches the table (within a small margin above the table plus the ball&rsquo;s radius), or its heights reverse from falling to rising, it is detected as a bounce. This resets the position point history, and a new detection window starts, creating another fit from post-bounce detections. For intersection, we characterized a zy plane some x distance in front of the robot and found the point at which the parabola of the ball would cross this plane. Crossings that would land below the table are skipped, and the rest are clamped to the arm&rsquo;s reach box before being sent as the robot&rsquo;s target. This is where the robot arm would intercept the ball, which has been confirmed to work with softer bounces and underhand throws that are within the range of the arm&rsquo;s length.</p>
-
-    <figure id="fig-8">
-      <video src="media/figures/KnownGravity.mp4" autoplay loop muted playsinline controls poster="media/figures/KnownGravity.png"></video>
-      <figcaption>Figure 8: By removing gravity from each value, the problem essentially becomes a linear fit.</figcaption>
-    </figure>
+    <p>We track three axes in a 0.5 s sliding detection window to accumulate a history of the ball&rsquo;s position: x along the length of the table, y along its width, and z perpendicular to it (<a href="#fig-10">Figure 10</a>). Each axis is fitted separately to the motion equation \(p(t) = p_0 + v t + \tfrac{1}{2} a t^2\) using a least squares fit, with times measured from the newest detection so the fitted \(p_0\) and \(v\) are where the ball is right now and how fast it is moving. Rather than letting the fit solve for acceleration, which is extremely noisy and sensitive to incorrect fitting, we can fix the acceleration based on physical principles. Along z, the acceleration is due to gravity, so its a constant \(-9.81\ \mathrm{m/s^2}\), so subtracting the known gravity term from each sample leaves a straight line to fit (<a href="#fig-9">Figure 9</a>). Along x, air resistance slows down the ball proportional to the ball&rsquo;s speed squared, \(a_x = -k\,v_x|v_x|\) with \(k = 0.15\ \mathrm{m^{-1}}\). Since this depends on the speed we&rsquo;re trying to find, we first fit a straight line to estimate the forward speed, calculate the drag from that speed, and then refit with that drag held fixed, just like gravity. When the ball&rsquo;s height reaches the table (within a small margin above the table plus the ball&rsquo;s radius), or its heights reverse from falling to rising, it is detected as a bounce. This resets the position point history, and a new detection window starts, creating another fit from post-bounce detections. For intersection, we characterized a zy plane some x distance in front of the robot and found the point at which the parabola of the ball would cross this plane. Crossings that would land below the table are skipped, and the rest are clamped to the arm&rsquo;s reach box before being sent as the robot&rsquo;s target. This is where the robot arm would intercept the ball, which has been confirmed to work with softer bounces and underhand throws that are within the range of the arm&rsquo;s length.</p>
 
     <figure id="fig-9">
+      <video src="media/figures/KnownGravity.mp4" autoplay loop muted playsinline controls poster="media/figures/KnownGravity.png"></video>
+      <figcaption>Figure 9: By removing gravity from each value, the problem essentially becomes a linear fit.</figcaption>
+    </figure>
+
+    <figure id="fig-10">
       <video src="media/figures/SlidingWindow.mp4" autoplay loop muted playsinline controls poster="media/figures/SlidingWindow.png"></video>
-      <figcaption>Figure 9: Applying a moving window to the fit itself allows for lower probability of an inaccurate fit based on bad prior points.</figcaption>
+      <figcaption>Figure 10: Applying a moving window to the fit itself allows for lower probability of an inaccurate fit based on bad prior points.</figcaption>
     </figure>
 
     <p>A problem that arose from resetting our detection window post-bounce is that refitting the data takes time, and coupled with the time it takes the arm to move to its drawn kinematic point, it is not fast enough to intercept the ball at its apex, only reaching it on its fall. A potential solution to this issue would be predicting the balls arc post-bounce using the impact velocity from the pre-bounce fit, but due to inconsistency of throws that may result in different spins affecting the ball&rsquo;s trajectory, the information gathered pre-bounce may not be as beneficial as initially perceived. We could scale the impact velocities along each axis by separate factors to account for the loss in energy after each bounce and create a preliminary fit from those values, continuously refining it as new samples are processed against a Kalman filter.</p>
@@ -384,11 +389,11 @@ J^{+}_{\lambda} = J^\top \left(J J^\top + \lambda^2 I\right)^{-1} \tag{8}
     <!-- ============================================================================================ -->
     <h2 id="evaluation">7. System Evaluation</h2>
 
-    <p>Given all of this, we believe our system was quite successful in accomplishing its goal of being something the player could reasonably interact with. Across varied types of throws, we found success in blocking them (<a href="#fig-10">Figure 10</a>) and in the live demonstration on our Final Event, we only had one or two throws that did not end up being blocked; however, with this in mind, most of the throws were still intended to be gentle and not overly difficult to block. Still, our most difficult roadblock remains speed.</p>
+    <p>Given all of this, we believe our system was quite successful in accomplishing its goal of being something the player could reasonably interact with. Across varied types of throws, we found success in blocking them (<a href="#fig-11">Figure 11</a>) and in the live demonstration on our Final Event, we only had one or two throws that did not end up being blocked; however, with this in mind, most of the throws were still intended to be gentle and not overly difficult to block. Still, our most difficult roadblock remains speed.</p>
 
-    <figure id="fig-10">
+    <figure id="fig-11">
       <video src="media/demo_compilation.mp4" autoplay loop muted playsinline controls></video>
-      <figcaption>Figure 10: A series of successful blocked throws across throw type and testing iteration.</figcaption>
+      <figcaption>Figure 11: A series of successful blocked throws across throw type and testing iteration.</figcaption>
     </figure>
 
     <!-- ============================================================================================ -->
@@ -403,9 +408,9 @@ J^{+}_{\lambda} = J^\top \left(J J^\top + \lambda^2 I\right)^{-1} \tag{8}
 
     <p>From the sim, we could control the arc and speed of our ball to quantify the level of success we had under varying conditions. The results are shown below.</p>
 
-    <figure id="fig-11">
+    <figure id="fig-12">
       <img src="media/sim/throws_baseline.gif" alt="Simulated throws launched at the arm one after another, trails turning green when blocked and red when missed">
-      <figcaption>Figure 11: The outcome of a tested grid of throws in simulation, both inside and outside of the robot&rsquo;s plane of intersection. All throws have the same parameters, i.e., no spin and the same initial velocity, with different ending locations. The robot is able to successfully block most balls that come its way.</figcaption>
+      <figcaption>Figure 12: The outcome of a tested grid of throws in simulation, both inside and outside of the robot&rsquo;s plane of intersection. All throws have the same parameters, i.e., no spin and the same initial velocity, with different ending locations. The robot is able to successfully block most balls that come its way.</figcaption>
     </figure>
 
     <p class="caption" id="tab-2">Table 2: The outcomes across variations of throw types. Note that the largest impact of general accuracy is the speed of the throw, showcasing the largest bottleneck is time.</p>
@@ -450,7 +455,7 @@ J^{+}_{\lambda} = J^\top \left(J J^\top + \lambda^2 I\right)^{-1} \tag{8}
     <p>My main goal for this project was to deepen my machine vision skills, since I didn't get much hands-on camera time in my last project. I handled the ball detection portion and set up region of interest tracking. It was interesting to build on the color detection understanding I developed in FunRobo and take things a step further, moving from plain color filtering to motion-shifted search boxes, coordinate offsets, and fallbacks on live video. Using the region of interest tracking, we were able to significantly reduce our compute time because we weren't burning cycles running detection over the entire frame every tick. If I had more time, I would've added circularity filtering back in. I had implemented it prior to testing, but cut it to keep the code simpler, save some extra per-contour math, and lean on how controlled our testing setup already was. On the website, I wrote about ball detection.</p>
 
     <h4>Tool Acknowledgements</h4>
-    <p>Many aspects of this project were accelerated with AI. Nearly all of the simulator code and visualization code was written by Claude. To this extent, these elements seemed tangential to certain learning goals of our team and were something that existed beyond the coding interface that we wanted to explore. Additionally, aspects of debugging, such as drawing the trajectory of the camera frame and visualizing the intersection point, were largely AI-developed. Throughout this project, we have deemed it viable to use AI in the creation of beneficial tools that aid both our understanding of the project and others&rsquo; understanding. This also extended to the data logging that we had implemented and certain features of this website. AI was not used to generate sentences in the writeup beyond grammar fixes.</p>
+    <p>Many aspects of this project were accelerated with AI. Nearly all of the simulator code and visualization code was written by Claude. To this extent, these elements seemed tangential to certain learning goals of our team and were something that existed beyond the coding interface that we wanted to explore. Additionally, aspects of debugging, such as drawing the trajectory of the camera frame and visualizing the intersection point, were largely AI-developed. Throughout this project, we have deemed it viable to use AI in the creation of beneficial tools that aid both our understanding of the project and others&rsquo; understanding. This also extended to the data logging that we had implemented.</p>
 
     <!-- ============================================================================================ -->
     <h2 id="lessons">11. Lessons Learned</h2>
