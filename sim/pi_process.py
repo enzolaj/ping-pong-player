@@ -1,4 +1,5 @@
 import os
+import socket
 import sys
 import types
 
@@ -31,7 +32,7 @@ def run_pi(motion, shared_t0, sim_ready, pi_ready, settings):
     sim_ready.wait()
     clock = SimClock(shared_t0.value, settings['time_scale'])
 
-    # arm_server_2 imports HiwonderRobot from funrobo_hiwonder: hand it the fake one instead
+    # the arm server imports HiwonderRobot from funrobo_hiwonder: hand it the fake one instead
     FakeHiwonderRobot.motion = motion
     FakeHiwonderRobot.sim_clock = staticmethod(clock.now)
     FakeHiwonderRobot.on_created = staticmethod(pi_ready.set)
@@ -41,6 +42,12 @@ def run_pi(motion, shared_t0, sim_ready, pi_ready, settings):
         sys.modules[name] = types.ModuleType(name)
     sys.modules['funrobo_hiwonder.core.hiwonder'] = fake_module
 
-    import arm_server_2
-    arm_server_2.time = SimTime(clock)
-    arm_server_2.main()
+    # bind to this sim's own loopback address instead of 0.0.0.0, so sims running side by side
+    # can all keep port 5005
+    real_bind = socket.socket.bind
+    socket.socket.bind = lambda sock, address: real_bind(sock, (settings['pi_ip'], address[1]))
+
+    import importlib
+    arm_server = importlib.import_module(settings['pi_server'])
+    arm_server.time = SimTime(clock)
+    arm_server.main()

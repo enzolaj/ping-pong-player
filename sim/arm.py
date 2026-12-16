@@ -70,6 +70,7 @@ class FakeHiwonderRobot:
 
     def __init__(self):
         self.read_error = None
+        self.joint_limits = HARDWARE_JOINT_LIMITS_DEG.tolist()
         if FakeHiwonderRobot.on_created is not None:
             FakeHiwonderRobot.on_created()
 

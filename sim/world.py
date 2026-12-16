@@ -176,7 +176,7 @@ class SimWorld:
         renderer = self.renderers[name]
         renderer.update_scene(self.data, name)
         self.in_flight[name].append((self.data.time + DELAY_S[name], renderer.render()[:, :, ::-1]))
-        self.capture_lags_s.append(self.clock.now() - self.data.time)
+        self.capture_lags_s.append((self.data.time, self.clock.now() - self.data.time))
 
     # throws
 
@@ -269,11 +269,13 @@ def run_physics(settings, motion, frame_handles, shared_t0, sim_ready, all_done,
     threading.Thread(target=flag_when_done, daemon=True).start()
     world.run(clock, stop)
 
-    lags_ms = 1000 * np.array(world.capture_lags_s)
+    capture_lags = np.array(world.capture_lags_s)   # rows: sim time, lag (s)
+    lags_ms = 1000 * capture_lags[:, 1]
     with open(recording_path, 'wb') as f:
         pickle.dump({'states': np.array(world.recorded_states), 'throws': world.throws,
                      'capture_lag_ms': {'median': float(np.median(lags_ms)), 'p99': float(np.percentile(lags_ms, 99)),
-                                        'max': float(lags_ms.max())}}, f)
+                                        'max': float(lags_ms.max())},
+                     'capture_lags': capture_lags}, f)
 
 
 # starting it all from the main process
