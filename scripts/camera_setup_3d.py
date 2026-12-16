@@ -20,9 +20,9 @@ UP = (0.0, 0.0, 1.0)
 
 FLOOR_TAG_CENTERS_CM = {
     'bottom_left': (0.0, 0.0),
-    'top_left': (0.0, 51.75),
-    'top_right': (30.3, 51.75),
-    'bottom_right': (30.3, 0.0),
+    'top_left': (-0.2, 82.8),
+    'top_right': (83.8, 77.9),
+    'bottom_right': (84.2, 0.8),
 }
 FLOOR_TAG_TOP = MINUS_Y
 FLOOR_TAG_IDS = {
@@ -40,9 +40,15 @@ WALL_TAG_IDS = {
 }
 WALL_TAG_TOP = MINUS_Y
 
-WALL_ORIGIN_IN_FLOOR_CM = (35.5, -0.3, 4.5)
+# x, y solved from a top frame that sees wall tag 2 + the side camera's wall view (2026-12-13);
+# z = tag 2's center height, measured by tape (the top camera can't tell height from distance)
+WALL_ORIGIN_IN_FLOOR_CM = (91.5, 15.2, 3.8)
 WALL_LEFT_DIRECTION = PLUS_Y
-WALL_LEAN_DEG = 7.7
+WALL_LEAN_DEG = 2.5
+# how far the wall is turned about the vertical (counterclockwise seen from above) away from
+# WALL_LEFT_DIRECTION. Barely visible from the wall tags or floor tags next to the wall; found by
+# making the side camera's near floor tag 4 line up (2026-12-14)
+WALL_YAW_DEG = 5.0
 
 TABLE_Z_IN_MODEL = 0.020
 
@@ -57,13 +63,21 @@ def build_tag_layout():
         layout[FLOOR_TAG_IDS[position]] = (center, FLOOR_TAG_TOP, UP)
 
     origin = np.array(WALL_ORIGIN_IN_FLOOR_CM) / 100
-    left = np.array(WALL_LEFT_DIRECTION)
+    # 1. turn the wall's along-the-wall direction (and the tags' "top") about the vertical
+    yaw = np.radians(WALL_YAW_DEG)
+    turn = np.array([[np.cos(yaw), -np.sin(yaw), 0.0],
+                     [np.sin(yaw), np.cos(yaw), 0.0],
+                     [0.0, 0.0, 1.0]])
+    left = turn @ np.array(WALL_LEFT_DIRECTION)
+    tag_top = tuple(turn @ np.array(WALL_TAG_TOP))
+    # 2. tilt the wall's up direction back by the lean, toward the horizontal direction it leans to
     lean = np.radians(WALL_LEAN_DEG)
-    up = np.array([np.sin(lean), 0.0, np.cos(lean)])
+    leans_toward = np.cross(left, UP)
+    up = np.sin(lean) * leans_toward + np.cos(lean) * np.array(UP)
     facing = tuple(np.cross(-left, up))
     for position, (wall_x_cm, wall_y_cm) in WALL_TAG_CENTERS_CM.items():
         center = tuple(origin + (wall_x_cm / 100) * up + (wall_y_cm / 100) * left)
-        layout[WALL_TAG_IDS[position]] = (center, WALL_TAG_TOP, facing)
+        layout[WALL_TAG_IDS[position]] = (center, tag_top, facing)
     return layout
 
 
