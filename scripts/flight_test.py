@@ -10,8 +10,9 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from pingpong import ball_extract, two_view
-from pingpong.trajectory_fit import FlightFitter, axis_value_at, predict_plane_crossing, predicted_xyz
+from pingpong import ball_extract
+import two_view
+from pingpong.trajectory_fit_air import FlightFitter, axis_value_at, predict_plane_crossing, predicted_xyz
 import camera_setup_3d as setup3d
 import table_calib as tc
 
@@ -58,8 +59,23 @@ def fitter_to_table(fitter_point):
     return table_x, table_y, fitter_z - setup3d.TABLE_Z_IN_MODEL # account for origin shift (robot != floor)
 
 
-def process_overhead_frame(frame, t, top_camera, fitter, hsv, side_camera, side_detection):
-    ball = ball_extract.detect_ball(frame, hsv)
+def new_track():
+    """One camera's search-box state: its last ball detection and pixel motion per frame."""
+    return {'ball': None, 'velocity': (0.0, 0.0)}
+
+
+def track_ball(frame, hsv, track):
+    """Find the ball in a box ahead of where it was last frame (full frame if not there)."""
+    ball, _ = ball_extract.center_search(frame, hsv, prev_detection=track['ball'], velocity=track['velocity'])
+    if ball is not None:
+        if track['ball'] is not None:
+            track['velocity'] = (ball[0] - track['ball'][0], ball[1] - track['ball'][1])
+        track['ball'] = ball
+    return ball
+
+
+def process_overhead_frame(frame, t, top_camera, fitter, hsv, track, side_camera, side_detection):
+    ball = track_ball(frame, hsv, track)
     if ball is None:
         return {}, None
     u, v, _ = ball
@@ -82,8 +98,8 @@ def process_overhead_frame(frame, t, top_camera, fitter, hsv, side_camera, side_
     return row, ball
 
 
-def process_side_frame(frame, t, side_camera, fitter, hsv, top_camera, top_detection):
-    ball = ball_extract.detect_ball(frame, hsv)
+def process_side_frame(frame, t, side_camera, fitter, hsv, track, top_camera, top_detection):
+    ball = track_ball(frame, hsv, track)
     if ball is None:
         return {}, None
     u, v, _ = ball
@@ -180,6 +196,7 @@ def main():
     latest_frame_times = {}
     latest_balls = {name: None for name in cameras}
     recent_detections = {name: [] for name in cameras}
+    tracks = {name: new_track() for name in cameras}
     last_frame_numbers = {}
     for name, cam in cameras.items():
         latest_frames[name], latest_frame_times[name], last_frame_numbers[name] = cam.read()
@@ -215,7 +232,7 @@ def main():
 
                 other = other_camera[name]
                 sample_row, latest_balls[name] = process_frame[name](
-                    frame, t, models[name], fitter, HSV_RANGES[name], models[other],
+                    frame, t, models[name], fitter, HSV_RANGES[name], tracks[name], models[other],
                     detection_at(recent_detections[other], t))
                 row.update(sample_row)
                 if latest_balls[name] is not None:
@@ -245,6 +262,7 @@ def main():
             if now - last_seen > BALL_GONE_S and not arm.at_ready():
                 fitter.reset()
                 recent_detections = {name: [] for name in cameras}
+                tracks = {name: new_track() for name in cameras}
                 arm.go(ready, now)
                 log.writerow({'t': round(now, 4), 'event': 'ready'})
 

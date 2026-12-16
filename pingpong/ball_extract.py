@@ -2,12 +2,12 @@
 """
 
 import cv2
-import numpy as np 
+import numpy as np
 import math
 
 # hsv thresholds
-TOP_HSV = (6, 90, 120, 24, 255, 255)
-SIDE_HSV = (6, 90, 120, 24, 255, 255)
+TOP_HSV = (35, 60, 100, 85, 255, 255)
+SIDE_HSV = (58, 70, 90, 82, 255, 255)
 
 
 def color_mask(frame, hsv_range):
@@ -17,7 +17,7 @@ def color_mask(frame, hsv_range):
     args:
         frame: input BGR image
         hsv_range (tuple): six-element HSV bounds
-        
+
     outputs:
         np.ndarray: uint8 mask where matching pixels are white
     '''
@@ -32,7 +32,7 @@ def color_mask(frame, hsv_range):
 
 def scaled_half_box(du, dv, speed_multiplier =1.5, min_half=80, max_half=300):
     '''
-   computes a clamped search-window half-size in pixels from frame to frame motion
+    computes a clamped search-window half-size in pixels from frame to frame motion
 
     args:
         du (float): horizontal displacement in pixels between consecutive detections
@@ -50,7 +50,7 @@ def scaled_half_box(du, dv, speed_multiplier =1.5, min_half=80, max_half=300):
     size = speed_multiplier * speed
     return int(max(min_half, min(max_half, round(size)))) # has clamp
 
-def center_search(frame, hsv_range, min_area = 40, max_area = 20000, exclude = None, prev_detection = None, velocity = (0.0, 0.0)):
+def center_search(frame, hsv_range, min_area = 40, max_area = 20000, prev_detection = None, velocity = (0.0, 0.0)):
     '''
     search a predicted region of interest around the prior detection, falling back to the full frame
 
@@ -59,18 +59,15 @@ def center_search(frame, hsv_range, min_area = 40, max_area = 20000, exclude = N
         hsv_range (tuple): six-element hsv bounds
         min_area (float): minimum contour area in square pixels to consider a candidate
         max_area (float): maximum contour area in square pixels to consider a candidate
-        exclude (np.ndarray | none): not used!
-        prev_detection (tuple): previous detection 
+        prev_detection (tuple): previous detection
         velocity (tuple): estimated per-frame pixel displacement (du, dv)
 
     outputs:
         detection, search_box (tuple): position and search box
-    
     '''
-    
     h, w = frame.shape[:2]
     if prev_detection is not None:
-        
+
         u_prev, v_prev, _= prev_detection # have to keep the third element (rad_px used to draw circle)
         du, dv = velocity
 
@@ -78,24 +75,23 @@ def center_search(frame, hsv_range, min_area = 40, max_area = 20000, exclude = N
         pred_u = u_prev + du
         pred_v = v_prev + dv
         hb = scaled_half_box(du, dv)
-        
+
         # clamp to bounds
         x0 = max(0, int(pred_u - hb))
         y0 = max(0, int(pred_v - hb))
         x1 = min(w, int(pred_u+ hb))
         y1 = min(h, int(pred_v + hb))
-        
+
         # crop when the box has a non-zero width and height
         if x1 > x0 and y1>y0:
             box = (x0, y0, x1, y1)
             crop = frame[y0:y1, x0:x1]
-            crop_exclude = exclude[y0:y1, x0:x1]
-            found = detect_ball(crop, crop_exclude, hsv_range, min_area, max_area)
+            found = detect_ball(crop, hsv_range, min_area, max_area)
             if found is not None:
                 cx, cy, radius = found
                 return (cx + x0, cy + y0, radius), box
-    # go back to full frame if the previous detection was none       
-    return detect_ball(frame, exclude, hsv_range, min_area, max_area), None
+    # go back to full frame if the previous detection was none
+    return detect_ball(frame, hsv_range, min_area, max_area), None
 
 def detect_ball(region_frame, hsv_range, min_area, max_area):
     '''
@@ -111,13 +107,12 @@ def detect_ball(region_frame, hsv_range, min_area, max_area):
         tuple: pixel coordinates for the largest qualifying contour or none if no
             valid contour is found
     '''
-    # mask inside the search region 
+    # mask inside the search region
     mask = color_mask(region_frame, hsv_range)
- 
 
     # extract contours of the white regions in the mask
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    
+
     # if none, don't start eval
     if not contours:
         return None
@@ -149,8 +144,8 @@ def main():
     outputs:
         none: opens display windows until the esc key is pressed
     '''
-    
-   # open cam 
+
+    # open cam
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
         print("could not open video...")
@@ -158,7 +153,7 @@ def main():
 
     prev_detection= None
     velocity = (0.0, 0.0)
-    
+
     while True:
         ret, frame = cap.read()
         if not ret or frame is None:
@@ -173,19 +168,18 @@ def main():
             TOP_HSV,
             min_area=40,
             max_area=20000,
-            exclude=None,
             prev_detection=prev_detection,
             velocity=velocity,
         )
         # copy frame so overlays don't affect the source frame
         vis_frame = frame.copy()
-        
+
         # draw the search box + print pixels in terminal (was useful during testing)
         if search_box is not None:
             x0, y0, x1, y1 = search_box
             print(f"box=({x0}, {y0}, {x1}, {y1}), width={x1 - x0} px, height={y1 - y0} px")
             cv2.rectangle(vis_frame, (x0, y0), (x1, y1), (255, 0, 0), 2)
-        
+
         # update vel and detection
         # draw circle around the ball
         if detection is not None:
@@ -223,4 +217,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    

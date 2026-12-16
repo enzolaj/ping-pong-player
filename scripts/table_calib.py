@@ -32,7 +32,9 @@ ROBOT_ROTATION_DEG = -90.977
 Z_FLOOR = 0.020
 Z_BLOCK = 0.025
 
-# ball color + detection: pingpong/ball_extract.py
+# values for green funrobo ball
+BALL_HSV_LO = (60, 30, 110)
+BALL_HSV_HI = (95, 255, 255)
 
 CALIB_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'calib.json')
 
@@ -192,6 +194,38 @@ def live_homography(cam, ids, n_frames, win):
         cv2.waitKey(30)
 
     return sum(homographies) / len(homographies), found
+
+
+# ball
+
+def detect_ball(frame, lo=BALL_HSV_LO, hi=BALL_HSV_HI, min_area=40, max_area=20000, exclude=None):
+    """Biggest roundish blob in ball's color range: (u, v, radius_px), or None.
+
+    `exclude` = optional mask of pixels to ignore (robot, in block test).
+    """
+    mask = cv2.inRange(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), lo, hi)
+    if exclude is not None:
+        mask[exclude > 0] = 0
+    # gets rid of single pixel specks from floor texture before counting blobs
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    n_blobs, _, stats, centers = cv2.connectedComponentsWithStats(mask)
+
+    best = None
+    best_area = 0
+    for i in range(1, n_blobs):     # blob 0 = background
+        area = stats[i, cv2.CC_STAT_AREA]
+        width = stats[i, cv2.CC_STAT_WIDTH]
+        height = stats[i, cv2.CC_STAT_HEIGHT]
+        # motion blurred ball stretches out, but not into long strip like cable or edge
+        roundish = 0.4 < width / height < 2.5
+        if min_area <= area <= max_area and roundish and area > best_area:
+            best = i
+            best_area = area
+
+    if best is None:
+        return None
+    radius = 0.5 * max(stats[best, cv2.CC_STAT_WIDTH], stats[best, cv2.CC_STAT_HEIGHT])
+    return centers[best][0], centers[best][1], radius
 
 
 # drawing

@@ -27,7 +27,7 @@ def parse_sim_args():
     p.add_argument('--throw', type=float, nargs=6, default=DEFAULT_THROW)
     p.add_argument('--time-scale', type=float, default=1.0)
     p.add_argument('--headless', action='store_true')
-    p.add_argument('--pi-server', default='arm_server_2')   # module in pi/
+    p.add_argument('--pi-server', default='arm_server')   # module in pi/
     p.add_argument('--out-dir', default=SIM_RUNS_DIR)
     p.add_argument('--pi-ip', default='127.0.0.1')   # any 127.x.x.x; differ per sim to run several at once
     sim_args, rest = p.parse_known_args()

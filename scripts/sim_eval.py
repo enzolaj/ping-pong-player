@@ -80,7 +80,7 @@ def run_one(run, run_dir, pi_ip, time_scale):
     """Run one simulated throw and boil its recording down to what the plots need."""
     throw = (RELEASE_X, 0.0, run['release_z'], run['cross_y'], run['cross_z'], run['flight_time'])
     command = [sys.executable, SIM_SCRIPT, '--headless', '--time-scale', str(time_scale),
-               '--pi-server', 'arm_server_no_sleep', '--pi-ip', pi_ip, '--out-dir', run_dir,
+               '--pi-server', 'arm_server', '--pi-ip', pi_ip, '--out-dir', run_dir,
                '--throw', *map(str, throw), '--top-delay', str(run['told_delay'])]
     output = subprocess.run(command, capture_output=True, text=True).stdout
     recording_path = next(line.split('recording: ')[1] for line in output.splitlines() if '[sim] recording:' in line)

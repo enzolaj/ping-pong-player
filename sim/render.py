@@ -14,7 +14,7 @@ import numpy as np
 import sim  # sets up import paths
 import camera_setup_3d as setup3d
 import flight_test
-from pingpong.trajectory_fit import predict_plane_crossing, predicted_xyz
+from pingpong.trajectory_fit_air import predict_plane_crossing, predicted_xyz
 from sim.arm import URDF_JOINT_NAMES, urdf_angles_from_dh
 from sim.scene import load_scene
 from sim.world import FPS as CAMERA_FPS, SIDE_OFFSET_S
